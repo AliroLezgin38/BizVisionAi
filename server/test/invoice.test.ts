@@ -94,6 +94,7 @@ describe("e-qaimə XML structure", () => {
   });
 
   it("parses back to the values taken from the invoice row and lines", () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const doc = parser.parse(buildInvoiceXml(base)) as any;
     const root = doc.eQaime;
 
@@ -139,6 +140,7 @@ describe("e-qaimə XML structure", () => {
       vatTotal: 4266,
       grossTotal: 27966,
     };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const doc = parser.parse(buildInvoiceXml(twoLines)) as any;
     expect(doc.eQaime.Lines.Line).toHaveLength(2);
     expect(Number(doc.eQaime.VatSummary.VatSummary.VatAmount)).toBe(42.66);

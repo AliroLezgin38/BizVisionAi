@@ -44,7 +44,7 @@ export default function Billing() {
     setBusy(plan);
     try {
       const result = await api.post<{ redirectUrl: string }>("/billing/checkout", { plan });
-      window.location.href = result.redirectUrl;
+      window.location.assign(result.redirectUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ödəniş başlamadı");
     } finally {

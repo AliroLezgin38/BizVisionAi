@@ -3,8 +3,6 @@ import type { Db } from "./client.js";
 import { hashPassword } from "../lib/auth.js";
 import { addDays, nowIso, todayIso } from "../lib/dates.js";
 import { seedOrgContent } from "./demo-data.js";
-import { seedTaxRules } from "../routes/tax.js";
-import { seedContractTemplates } from "../routes/documents.js";
 import { ingestDocument } from "../modules/ai/rag.js";
 
 const KNOWLEDGE: { title: string; source: string; category: string; body: string }[] = [

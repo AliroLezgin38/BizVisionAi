@@ -18,7 +18,7 @@ export async function fireWebhooks(
   );
   await Promise.all(
     hooks.map(async (hook) => {
-      let events: string[] = [];
+      let events: string[];
       try {
         events = JSON.parse(hook.events) as string[];
       } catch {

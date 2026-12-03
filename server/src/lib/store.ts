@@ -84,7 +84,7 @@ export function computeSummary(
   }
   const grossProfit = revenue - cogs;
   const base = Math.max(0, grossProfit - expenses);
-  let taxEstimate = 0;
+  let taxEstimate: number;
   if (profile.tax_mode === "vat") taxEstimate = base > 0 ? roundHalfUp(base * 0.2) : 0;
   else if (profile.tax_mode === "simplified") taxEstimate = roundHalfUp(revenue * 0.02);
   else if (profile.tax_mode === "simplified_catering") taxEstimate = roundHalfUp(revenue * 0.08);

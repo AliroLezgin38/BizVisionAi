@@ -11,7 +11,6 @@ import { closeMongo, isMongoConfigured, mongoStatus } from "./lib/mongo.js";
 
 async function bootstrap() {
   const db = await getDb();
-  // eslint-disable-next-line no-console
   console.log(`[db] connected (${db.kind})`);
 
   await migrate(db);
@@ -22,7 +21,6 @@ async function bootstrap() {
   if (env.nodeEnv !== "production") {
     const demo = await seedDemo(db);
     if (demo) {
-      // eslint-disable-next-line no-console
       console.log(`[seed] demo hesab yaradıldı: ${demo.email} / ${demo.password}`);
     }
     // Existing databases also get the richer dataset and fresh AI signals.
@@ -43,7 +41,6 @@ async function bootstrap() {
 
   if (isMongoConfigured) {
     const status = await mongoStatus();
-    // eslint-disable-next-line no-console
     console.log(
       status.connected
         ? `[mongo] connected (${status.database}) — ${status.collections.length} kolleksiya`
@@ -53,7 +50,6 @@ async function bootstrap() {
 
   const app = createApp(db);
   const server = app.listen(env.port, "127.0.0.1", () => {
-    // eslint-disable-next-line no-console
     console.log(`[api] BizVision API listening on http://127.0.0.1:${env.port}/api/v1`);
   });
 
@@ -68,7 +64,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  // eslint-disable-next-line no-console
   console.error("[boot] failed:", error);
   process.exit(1);
 });

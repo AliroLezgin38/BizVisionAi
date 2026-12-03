@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { handler, parse, badRequest, notFound, pageParams, forbidden } from "../lib/http.js";
+import { handler, parse, badRequest, notFound, pageParams } from "../lib/http.js";
 import { requireOrg, requireRole, audit } from "../lib/auth.js";
 import { nowIso, todayIso, monthRange, isValidIso, monthOf, yearOf } from "../lib/dates.js";
 import { percent, toQepik, num } from "../lib/money.js";

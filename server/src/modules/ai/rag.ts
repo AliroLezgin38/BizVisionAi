@@ -81,7 +81,7 @@ export async function retrieve(
   const queryVector = (await embed([query]))[0] ?? localEmbedding(query);
   return rows
     .map((row) => {
-      let vector: number[] = [];
+      let vector: number[];
       try {
         vector = JSON.parse(row.embedding) as number[];
       } catch {

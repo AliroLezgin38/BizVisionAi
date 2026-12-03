@@ -40,7 +40,7 @@ export default function BusinessProfile() {
 
   useEffect(() => {
     if (!profile) return;
-    setForm({
+    queueMicrotask(() => setForm({
       legalName: profile.legal_name,
       voen: profile.voen,
       legalForm: profile.legal_form || "MMC",
@@ -51,7 +51,7 @@ export default function BusinessProfile() {
       phone: profile.phone ?? "",
       employeesCount: String(profile.employees_count ?? 0),
       monthlyPayroll: String((profile.monthly_payroll ?? 0) / 100),
-    });
+    }));
   }, [profile]);
 
   if (!profile) return <Loading />;

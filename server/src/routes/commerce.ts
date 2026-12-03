@@ -6,7 +6,7 @@ import { handler, parse, notFound, forbidden, badRequest, unavailable, pageParam
 import { requireOrg, requireRole, audit, notify } from "../lib/auth.js";
 import { nowIso, todayIso, monthRange, formatAzMonth, formatAzDate, addDays, yearOf, monthOf, daysBetween } from "../lib/dates.js";
 import { formatQepik, azn } from "../lib/money.js";
-import { getOrgName, getProfile, monthlySeries, byProduct, analyticsSummary } from "../lib/store.js";
+import { getProfile, byProduct, analyticsSummary } from "../lib/store.js";
 import { renderMonthlyReportPdf } from "../lib/pdf.js";
 import { fireWebhooks } from "../lib/util.js";
 import { mongoStatus, recentAuditEvents } from "../lib/mongo.js";

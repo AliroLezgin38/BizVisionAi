@@ -92,12 +92,12 @@ export function createApp(db: Db) {
   });
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    void _next;
     if (error instanceof HttpError) {
       res.status(error.status).json({ error: error.message, code: error.code, details: error.details });
       return;
     }
     const message = error instanceof Error ? error.message : "Gözlənilməz xəta";
-    // eslint-disable-next-line no-console
     console.error("[api] unhandled error:", error);
     res.status(500).json({ error: "Daxili server xətası", code: "internal_error", detail: message });
   });

@@ -28,7 +28,7 @@ interface FontkitModule {
 
 export function resolvePdfFont(): string | null {
   if (cachedFont !== undefined) return cachedFont;
-  let fontkit: FontkitModule | null = null;
+  let fontkit: FontkitModule | null;
   try {
     fontkit = require("fontkit") as FontkitModule;
   } catch {
