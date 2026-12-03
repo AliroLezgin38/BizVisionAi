@@ -1,74 +1,162 @@
-import { Sparkles } from "lucide-react";
-import { AICard, Badge, Button, Card, PageHeader, StatCard, TextLink } from "../components/ui";
-import { BarPairs, Donut } from "../components/charts";
-import { AZN } from "../lib/utils";
+import { useState } from "react";
+import { BarChart3, TrendingUp } from "lucide-react";
+import { Badge, Card, PageHeader, StatCard, Table } from "../components/ui";
+import { Empty, Loading, Notice } from "../components/ui/State";
+import { LineArea } from "../components/charts";
+import { api } from "../lib/api";
+import { azn, formatDate, MONTHS_SHORT, percent, useAsync } from "../lib/format";
 
-const costs = [
-  { n: "Məhsul alışları", v: 18500, c: "#4361EE" },
-  { n: "Əməkhaqqı", v: 6200, c: "#7C4DDB" },
-  { n: "İcarə", v: 3400, c: "#A998EE" },
-  { n: "Digər xərclər", v: 2330, c: "#D9DCF0" },
-];
+interface Summary {
+  revenue: number;
+  vat: number;
+  expenses: number;
+  cogs: number;
+  grossProfit: number;
+  taxEstimate: number;
+  netProfit: number;
+  margin: number;
+  orders: number;
+  averageOrder: number;
+  change: { revenue: number; netProfit: number; margin: number };
+}
+
+interface ProductRow {
+  productId: string | null;
+  name: string;
+  qty: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+  margin: number;
+  stockQty: number | null;
+  category: string;
+}
+
+interface Comparison {
+  mode: string;
+  label: string;
+  amount: number;
+}
 
 export default function FinancialAnalytics() {
+  const [months, setMonths] = useState(12);
+  const summary = useAsync(() => api.get<{ summary: Summary; period: { from: string; to: string } }>("/analytics/summary"), []);
+  const monthly = useAsync(() => api.get<{ months: { month: string; net: number; vat: number; expense: number; profit: number }[] }>(`/analytics/monthly?months=${months}`), [months]);
+  const products = useAsync(() => api.get<{ products: ProductRow[]; period: { from: string; to: string } }>("/analytics/by-product"), []);
+  const comparison = useAsync(() => api.get<{ comparison: Comparison[]; current: string; note: string }>("/analytics/tax-comparison"), []);
+
+  if (summary.loading) return <Loading />;
+  const s = summary.data?.summary;
+
+  const series = (monthly.data?.months ?? []).map((m) => Math.round(m.net / 100));
+  const max = Math.max(...series, 10) * 1.15;
+  const labels = (monthly.data?.months ?? []).map((m) => MONTHS_SHORT[Number(m.month.slice(5, 7)) - 1] ?? m.month);
+  const ticks = [0.8, 0.6, 0.4, 0.2].map((k) => `${Math.round((max * k) / 1000)}k`);
+
   return (
     <>
-      <PageHeader title="Maliyyə analitikası" subtitle="Gəlirinizi anlayın, xərcləri optimallaşdırın, mənfəəti artırın."
-        actions={<><button className="h-12 rounded-xl border border-line bg-white px-5 text-sm font-medium">1–20 Noyabr 2026 ⌄</button><Button arrow className="h-12">Hesabatı yüklə</Button></>} />
+      <PageHeader
+        title="Maliyyə analitikası"
+        subtitle={summary.data ? `Dövr: ${formatDate(summary.data.period.from)} – ${formatDate(summary.data.period.to)}` : "Cari dövr"}
+        actions={
+          <select
+            value={months}
+            onChange={(event) => setMonths(Number(event.target.value))}
+            className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
+          >
+            <option value={6}>Son 6 ay</option>
+            <option value={12}>Son 12 ay</option>
+            <option value={24}>Son 24 ay</option>
+          </select>
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
-        <StatCard label="Ümumi satış" value={`${AZN} 48,250`} strong="↗ 10.7%" note="əvvəlki aya nəzərən" />
-        <StatCard label="Əməliyyat xərcləri" value={`${AZN} 30,430`} strong="↗ 4.2%" note="əvvəlki aya nəzərən" />
-        <StatCard label="Vergi ehtiyatı" value={`${AZN} 1,940`} strong="4.0%" note="satış məbləğindən" />
-        <StatCard label="Xalis mənfəət" value={`${AZN} 15,880`} strong="↗ 18.6%" note="əvvəlki aya nəzərən" />
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <Card>
-          <div className="flex items-start justify-between gap-3">
-            <div><h2 className="text-xl font-semibold">Gəlir və xərclərin müqayisəsi</h2><p className="mt-1 text-sm text-muted">Son 6 ay · AZN</p></div>
-            <div className="flex gap-2"><Badge tone="blue" className="px-3 py-2">● Satış</Badge><Badge tone="purple" className="px-3 py-2">● Xərc</Badge></div>
+      {s && (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="Gəlir" value={azn(s.revenue)} strong={percent(s.change.revenue)} note="əvvəlki dövrə nəzərən" />
+            <StatCard label="Maya + xərc" value={azn(s.cogs + s.expenses)} strong={`${s.orders} əməliyyat`} note="cari dövr" />
+            <StatCard label="Vergi təxmini" value={azn(s.taxEstimate)} strong={azn(s.vat)} note="ƏDV daxil" tone="text-amber-700" />
+            <StatCard label="Xalis mənfəət" value={azn(s.netProfit)} strong={`${s.margin}% marja`} note="vergi sonrası" />
           </div>
-          <div className="mt-6">
-            <BarPairs max={50} ticks={["50k", "35k", "20k", "0"]} labels={["İyun", "İyul", "Avqust", "Sentyabr", "Oktyabr", "Noyabr"]}
-              data={[[28, 17], [32, 20], [31, 19], [36, 21], [39, 25], [44, 27]]} />
-          </div>
-        </Card>
 
-        <Card>
-          <h2 className="text-xl font-semibold">Xərclərin bölgüsü</h2>
-          <div className="mt-6 flex flex-wrap items-center gap-6">
-            <Donut parts={costs.map((c) => ({ v: c.v, color: c.c }))} size={160} />
-            <div><div className="text-sm text-muted">Cəmi xərc</div><div className="mt-1 text-3xl font-semibold">{AZN} 30,430</div></div>
-          </div>
-          <ul className="mt-6 space-y-3 text-sm">
-            {costs.map((c) => (
-              <li key={c.n} className="flex items-center justify-between"><span className="flex items-center gap-3 text-muted"><i className="h-2.5 w-2.5 rounded-full" style={{ background: c.c }} />{c.n}</span><span className="font-medium">{AZN}{c.v}</span></li>
-            ))}
-          </ul>
-        </Card>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <Card>
-          <div className="flex items-center justify-between"><h2 className="text-xl font-semibold">Xalis mənfəət necə hesablanır?</h2><span className="hidden text-sm text-muted sm:block">Noyabr 2026</span></div>
-          <div className="mt-8 grid grid-cols-2 items-end gap-6 sm:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr]">
-            {[["Ümumi satış", "48,250"], ["Xərclər", "30,430"], ["Vergi ehtiyatı", "1,940"], ["Xalis mənfəət", "15,880"]].map(([l, v], i) => (
-              <div key={l} className="contents">
-                <div><div className={`text-sm ${i === 3 ? "text-emerald-700" : "text-muted"}`}>{l}</div><div className={`mt-2 text-2xl font-semibold sm:text-[28px] ${i === 3 ? "text-emerald-700" : ""}`}>{AZN} {v}</div></div>
-                {i < 3 && <div className="hidden pb-1 text-2xl text-muted sm:block">{i === 2 ? "=" : "−"}</div>}
+          <Card>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-semibold">Gəlir dinamikası</h2>
+                <p className="mt-1 text-sm text-muted">Aylıq net satış (AZN)</p>
               </div>
-            ))}
+              <Badge tone="blue" className="flex items-center gap-1.5">
+                <TrendingUp size={14} /> Satış
+              </Badge>
+            </div>
+            {series.length > 1 ? (
+              <LineArea className="mt-6" series={series} min={0} max={Math.ceil(max)} ticks={ticks} labels={labels} />
+            ) : (
+              <div className="mt-6">
+                <Empty title="Data azdır" text="Ən azı iki ay satış məlumatı lazımdır." />
+              </div>
+            )}
+          </Card>
+
+          <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+            <Card>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-semibold">Məhsul üzrə nəticə</h2>
+                <Badge tone="gray">{products.data?.products.length ?? 0} məhsul</Badge>
+              </div>
+              <div className="mt-4">
+                {products.data?.products.length ? (
+                  <Table head={["Məhsul", "Satış", "Gəlir", "Marja", "Qalıq"]}>
+                    {products.data.products.slice(0, 15).map((row) => (
+                      <tr key={`${row.productId ?? "x"}-${row.name}`}>
+                        <td className="font-medium">
+                          {row.name}
+                          {row.category && <div className="text-xs text-muted">{row.category}</div>}
+                        </td>
+                        <td>{row.qty}</td>
+                        <td className="whitespace-nowrap">{azn(row.revenue)}</td>
+                        <td>
+                          <span className={row.margin < 20 ? "text-amber-700" : "text-emerald-700"}>{row.margin}%</span>
+                        </td>
+                        <td className="text-muted">{row.stockQty ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </Table>
+                ) : (
+                  <Empty title="Məhsul satışı yoxdur" />
+                )}
+              </div>
+            </Card>
+
+            <Card>
+              <div className="flex items-center gap-2">
+                <BarChart3 size={20} className="text-brand" />
+                <h2 className="text-xl font-semibold">Vergi rejimi müqayisəsi</h2>
+              </div>
+              <div className="mt-4 space-y-3">
+                {(comparison.data?.comparison ?? []).map((row) => (
+                  <div
+                    key={row.mode}
+                    className={`rounded-xl border px-4 py-3 ${row.mode === comparison.data?.current ? "border-brand bg-brand-50" : "border-line"}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium">{row.label}</span>
+                      <span className="font-semibold">{azn(row.amount)}</span>
+                    </div>
+                    {row.mode === comparison.data?.current && <div className="mt-1 text-xs text-brand">Cari rejim</div>}
+                  </div>
+                ))}
+              </div>
+              {comparison.data && (
+                <div className="mt-4">
+                  <Notice>{comparison.data.note}</Notice>
+                </div>
+              )}
+            </Card>
           </div>
-          <div className="mt-8 flex flex-wrap items-center gap-4"><Badge tone="green" className="px-3.5 py-2 text-sm">32.9% mənfəət marjası</Badge><span className="text-sm text-muted">Hesablamalar daxil edilmiş məlumatlara əsaslanır.</span></div>
-        </Card>
-        <AICard>
-          <div className="flex items-center gap-3"><Sparkles size={20} className="text-ai-text" /><span className="font-semibold">AI maliyyə təhlili</span></div>
-          <h3 className="mt-5 text-2xl font-semibold">Xərclər nəzarət altındadır.</h3>
-          <p className="mt-4 text-sm leading-relaxed text-muted">Satış artımı xərc artımını üstələyir.<br />Alış xərclərini 5% azaltmaqla əlavə {AZN} 925 mənfəət əldə edə bilərsiniz.</p>
-          <div className="mt-5"><TextLink>Təfərrüatlı tövsiyəyə bax</TextLink></div>
-        </AICard>
-      </div>
+        </>
+      )}
     </>
   );
 }

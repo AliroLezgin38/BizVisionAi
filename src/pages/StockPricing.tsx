@@ -1,68 +1,156 @@
-import { ArrowRight, ChevronDown, Search, Sparkles } from "lucide-react";
-import { Badge, Button, Card, PageHeader, Pager, StatCard, Table } from "../components/ui";
-import { AZN } from "../lib/utils";
+import { useState } from "react";
+import { Check, RefreshCw, Sparkles, X } from "lucide-react";
+import { Badge, Button, Card, PageHeader, StatCard } from "../components/ui";
+import { Empty, ErrorNote, Loading, Modal, Notice } from "../components/ui/State";
+import { api } from "../lib/api";
+import { formatDate, useAsync } from "../lib/format";
 
-const rows = [
-  ["Simsiz qulaqcıq", "Aşağı", "8 / 12 ədəd", 89, 95, "6.7%", "Təchizat yarat"],
-  ["USB-C Hub 7-in-1", "Aşağı", "16 / 20 ədəd", 59, 62, "5.1%", "Təchizat yarat"],
-  ["SSD 512 GB", "Aşağı", "11 / 15 ədəd", 129, 139, "7.8%", "Təchizat yarat"],
-  ["Bluetooth dinamik", "Kifayət", "42 / 15 ədəd", 75, 79, "5.3%", "Ətraflı bax"],
-  ["Simsiz siçan", "Kifayət", "65 / 20 ədəd", 29, 32, "10.3%", "Ətraflı bax"],
-] as const;
+interface Recommendation {
+  id: string;
+  kind: "stock" | "price" | "supplier" | "product" | string;
+  product_id: string | null;
+  title: string;
+  rationale: string;
+  action: string;
+  sources: string;
+  score: number;
+  confidence: number;
+  status: string;
+  created_at: string;
+}
+
+const KIND: Record<string, { label: string; tone: "blue" | "purple" | "amber" | "green" }> = {
+  stock: { label: "Stok", tone: "blue" },
+  price: { label: "Qiymət", tone: "purple" },
+  supplier: { label: "Tədarükçü", tone: "amber" },
+  product: { label: "Yeni məhsul", tone: "green" },
+};
 
 export default function StockPricing() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [explain, setExplain] = useState<{ title: string; text: string; configured: boolean } | null>(null);
+
+  const list = useAsync(() => api.get<{ recommendations: Recommendation[] }>("/recommendations"), []);
+
+  async function generate() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/recommendations/generate");
+      list.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Tövsiyələr yaradılmadı");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setStatus(id: string, status: "accepted" | "dismissed") {
+    await api.patch(`/recommendations/${id}`, { status });
+    list.reload();
+  }
+
+  async function explainOne(row: Recommendation) {
+    try {
+      const result = await api.post<{ explanation: string; configured: boolean }>(`/recommendations/${row.id}/explain`);
+      setExplain({ title: row.title, text: result.explanation, configured: result.configured });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "İzah alınmadı");
+    }
+  }
+
+  const all = list.data?.recommendations ?? [];
+  const open = all.filter((row) => row.status === "new");
+  const accepted = all.filter((row) => row.status === "accepted");
+
   return (
     <>
-      <PageHeader title="Stok və qiymət tövsiyələri" subtitle="Doğru məhsul, doğru stok, daha güclü mənfəət."
-        actions={<><Button variant="secondary" className="h-12">↓ İxrac et</Button><Button arrow className="h-12">Məhsul əlavə et</Button></>} />
+      <PageHeader
+        title="Stok və qiymət tövsiyələri"
+        subtitle="Satış dinamikası, marja, stok qalığı və trend siqnalları əsasında hesablanır. Tövsiyədir — qərar sizindir."
+        actions={
+          <Button className="h-12 flex items-center gap-2" onClick={() => void generate()} disabled={busy}>
+            <RefreshCw size={16} className={busy ? "animate-spin" : ""} /> Yenidən hesabla
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
-        <StatCard label="Aktiv məhsullar" value="148" strong="12 kateqoriya" note="stokda izlənilir" />
-        <StatCard label="Aşağı stok" value="3" strong="7 gün ərzində" note="tükənmə riski" />
-        <StatCard label="Qiymət fürsəti" value="5" strong="AI tövsiyəsi" note="baxışınızı gözləyir" />
-        <StatCard label="Potensial əlavə mənfəət" value={`${AZN} 1,240`} strong="aylıq təxmin" note="proqnoz zəmanət deyil" />
+      {error && <ErrorNote message={error} />}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="Aktiv tövsiyə" value={String(open.length)} note="baxılmayıb" />
+        <StatCard label="Qəbul edilib" value={String(accepted.length)} note="təsdiqlənmiş" />
+        <StatCard label="Orta etimad" value={open.length ? `${Math.round((open.reduce((s, r) => s + Number(r.confidence), 0) / open.length) * 100)}%` : "—"} note="modelin etibarlılığı" />
       </div>
 
-      <div className="flex flex-col gap-6 rounded-2xl border border-ai-line bg-ai p-6 lg:flex-row lg:items-center lg:justify-between">
-        <div className="max-w-xl">
-          <Badge tone="purple" className="bg-[#E9E2FB] uppercase"><Sparkles size={14} /> Ən yüksək fürsət</Badge>
-          <h2 className="mt-4 text-2xl font-semibold">Simsiz qulaqcıq üçün daha ağıllı qiymət</h2>
-          <p className="mt-3 text-sm text-muted">Tələb artımı və satış tarixçəsinə əsasən qiyməti yeniləməyi nəzərdən keçirin.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-6">
-          <div>
-            <div className="text-sm text-muted">Mövcud → Tövsiyə</div>
-            <div className="mt-2 flex items-center gap-4 text-4xl font-semibold"><span className="text-muted">{AZN} 89</span><ArrowRight size={24} className="text-muted" /><span className="text-brand">{AZN} 95</span></div>
-            <Badge tone="green" className="mt-3">+6.7% qiymət artımı</Badge>
-          </div>
-          <Button arrow className="h-14 px-7">Tövsiyəyə bax</Button>
-        </div>
-      </div>
+      <Notice>
+        Hesablama deterministikdir: satış sürəti, marja və stok qalığı kodda hesablanır. AI yalnız izah mətnini yazır —
+        uydurma rəqəm riski yoxdur.
+      </Notice>
 
-      <Card>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <h2 className="text-xl font-semibold">Məhsullar və tövsiyələr</h2>
-          <div className="flex flex-wrap gap-3">
-            <div className="flex h-12 items-center gap-2 rounded-xl border border-line px-4 text-sm"><Search size={14} /> Məhsul axtar</div>
-            <div className="flex h-12 items-center gap-2 rounded-xl border border-line px-4 text-sm">Bütün kateqoriyalar <ChevronDown size={12} /></div>
-          </div>
+      {list.loading ? (
+        <Loading />
+      ) : open.length ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {open.map((row) => (
+            <Card key={row.id}>
+              <div className="flex items-start justify-between gap-3">
+                <Badge tone={KIND[row.kind]?.tone ?? "gray"}>{KIND[row.kind]?.label ?? row.kind}</Badge>
+                <span className="text-xs text-muted">bal {row.score} · {formatDate(row.created_at.slice(0, 10))}</span>
+              </div>
+              <h3 className="mt-3 text-lg font-semibold">{row.title}</h3>
+              <p className="mt-2 text-sm text-muted">{row.rationale}</p>
+              <p className="mt-3 rounded-xl bg-surface px-3 py-2 text-sm">{row.action}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void setStatus(row.id, "accepted")}>
+                  <Check size={14} /> Qəbul et
+                </Button>
+                <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void setStatus(row.id, "dismissed")}>
+                  <X size={14} /> Rədd et
+                </Button>
+                <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void explainOne(row)}>
+                  <Sparkles size={14} /> AI izahı
+                </Button>
+              </div>
+            </Card>
+          ))}
         </div>
-        <div className="mt-5">
-          <Table head={["Məhsul", "Stok", "Qalıq / Min.", "Qiymət", "AI tövsiyəsi", "Fəaliyyət"]}>
-            {rows.map(([n, st, q, p, r, d, a]) => (
-              <tr key={n}>
-                <td className="font-medium">{n}</td>
-                <td><Badge tone={st === "Aşağı" ? "amber" : "green"}>{st}</Badge></td>
-                <td className="text-muted">{q}</td>
-                <td className="text-muted">{AZN} {p}</td>
-                <td className="font-medium text-brand">{AZN} {r} <span className="ml-1 text-xs">↗ {d}</span></td>
-                <td className="whitespace-nowrap text-muted">{a} →</td>
-              </tr>
+      ) : (
+        <Empty
+          title="Aktiv tövsiyə yoxdur"
+          text="«Yenidən hesabla» düyməsini basın — sistem satış, marja və stok məlumatını təhlil edəcək."
+          action={
+            <Button onClick={() => void generate()} disabled={busy}>
+              Hesabla
+            </Button>
+          }
+        />
+      )}
+
+      {accepted.length > 0 && (
+        <Card>
+          <h2 className="text-lg font-semibold">Qəbul edilmiş tövsiyələr</h2>
+          <ul className="mt-3 space-y-2 text-sm">
+            {accepted.map((row) => (
+              <li key={row.id} className="flex items-start gap-2 text-muted">
+                <Check size={16} className="mt-0.5 text-emerald-700" /> {row.title}
+              </li>
             ))}
-          </Table>
-        </div>
-        <Pager info="148 məhsuldan 5-i göstərilir" pages={["1", "2", "3", "...", "30"]} />
-      </Card>
+          </ul>
+        </Card>
+      )}
+
+      {explain && (
+        <Modal title={explain.title} onClose={() => setExplain(null)}>
+          <p className="whitespace-pre-wrap text-sm leading-relaxed">{explain.text}</p>
+          {!explain.configured && (
+            <div className="mt-4">
+              <Notice tone="warn">AI modeli qoşulmayıb — göstərilən izah sistemdə hesablanmış məlumatlardan yığılıb.</Notice>
+            </div>
+          )}
+        </Modal>
+      )}
     </>
   );
 }

@@ -1,62 +1,142 @@
-import { Check } from "lucide-react";
-import { Badge, Button, Card, Field, PageHeader, Tabs, TextLink, Toggle } from "../components/ui";
+import { useState } from "react";
+import { Download, Trash2 } from "lucide-react";
+import { Badge, Button, Card, PageHeader } from "../components/ui";
+import { ErrorNote, Input, Notice, TextArea } from "../components/ui/State";
+import { api, download } from "../lib/api";
+import { useAuth } from "../lib/auth";
 
 export default function Settings() {
+  const { user, org, role, logout } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function exportData() {
+    setError(null);
+    try {
+      await download("/compliance/export", `bizvision-export-${new Date().toISOString().slice(0, 10)}.json`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "İxrac alınmadı");
+    }
+  }
+
+  async function sendFeedback(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    try {
+      await api.post("/feedback", { page: "settings", message: feedback });
+      setFeedback("");
+      setNotice("Rəyiniz göndərildi. Təşəkkür edirik!");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Göndərilmədi");
+    }
+  }
+
+  async function deleteAccount() {
+    if (confirmation !== "SİL") return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.del("/compliance/account", { confirmation: "SİL" });
+      await logout();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Silinmədi");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
-      <PageHeader title="Tənzimləmələr" subtitle="Hesabınızı və iş mühitinizi özünüzə uyğunlaşdırın." actions={<Badge tone="purple" className="px-3.5 py-2 text-sm">BizVision Pro</Badge>} />
-      <Tabs items={["Ümumi", "Təhlükəsizlik", "Plan və ödənişlər", "İnteqrasiyalar"]} />
+      <PageHeader title="Tənzimləmələr" subtitle="Hesab, məlumatların idarəsi və uyğunluq (998-IIIQ)." />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <div className="space-y-6">
-          <Card className="sm:p-8">
-            <h2 className="text-xl font-semibold">Şəxsi məlumatlar</h2>
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="grid h-[72px] w-[72px] place-items-center rounded-full bg-slate-300 text-xl font-semibold text-navy">EM</div>
-                <div><div className="font-semibold">Profil şəkli</div><div className="mt-1 text-sm text-muted">JPG və ya PNG · maksimum 2 MB</div></div>
-              </div>
-              <Button variant="secondary">Şəkli dəyiş</Button>
-            </div>
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <Field label="Ad" value="Elvin" /><Field label="Soyad" value="Məmmədov" />
-              <Field label="E-poçt ünvanı" value="elvin@caspianretail.az" /><Field label="Telefon nömrəsi" value="+994 50 123 45 67" />
-            </div>
-            <div className="mt-5 flex flex-wrap items-center gap-3 text-sm text-muted"><Badge tone="green" className="px-3 py-1.5"><Check size={14} /> E-poçt təsdiqlənib</Badge> Hesab rolu: Biznes sahibi</div>
-          </Card>
+      {error && <ErrorNote message={error} />}
+      {notice && <Notice tone="success">{notice}</Notice>}
 
-          <Card className="sm:p-8">
-            <h2 className="text-xl font-semibold">Dil və region</h2>
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <Field label="İnterfeys dili" value="Azərbaycan dili" select /><Field label="Saat qurşağı" value="Bakı (UTC+04:00)" select />
-              <Field label="Tarix formatı" value="GG.AA.İİİİ" select /><Field label="Əsas valyuta" value="AZN — Azərbaycan manatı" select />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <h2 className="text-xl font-semibold">Hesab</h2>
+          <dl className="mt-4 space-y-3 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">Ad</dt>
+              <dd className="font-medium">{user?.full_name}</dd>
             </div>
-          </Card>
-        </div>
-
-        <div className="space-y-6 self-start">
-          <Card>
-            <h3 className="text-xl font-semibold">Hesab təhlükəsizliyi</h3>
-            <Badge tone="green" className="mt-5 px-3 py-1.5"><Check size={14} /> Hesabınız qorunur</Badge>
-            <div className="mt-6 flex items-center justify-between gap-4"><div><div className="font-medium">İki mərhələli doğrulama</div><div className="mt-1 text-sm text-muted">Girişdə əlavə qoruma</div></div><Toggle defaultOn /></div>
-            <div className="mt-6 flex items-center justify-between gap-4"><div><div className="font-medium">Şifrə</div><div className="mt-1 text-sm text-muted">Son dəyişiklik: 30 gün əvvəl</div></div><TextLink>Dəyiş</TextLink></div>
-            <div className="mt-6"><TextLink>Aktiv sessiyalara bax</TextLink></div>
-          </Card>
-          <div className="rounded-2xl border border-ai-line bg-ai p-6">
-            <div className="flex items-center gap-3"><h3 className="text-xl font-semibold">Cari plan</h3><Badge tone="green">AKTİV</Badge></div>
-            <div className="mt-5 text-3xl font-semibold">BizVision Pro</div>
-            <div className="mt-4 flex items-baseline gap-2"><span className="text-4xl font-semibold">₼ 49</span><span className="text-sm text-muted">/ ay</span></div>
-            <p className="mt-4 text-sm text-muted">Növbəti ödəniş: 01 Dekabr 2026</p>
-            <ul className="mt-4 space-y-3 text-sm text-muted">{["Limitsiz satış qeydləri", "AI analitika və tövsiyələr", "Avtomatik müqavilələr"].map((t) => <li key={t} className="flex gap-3"><Check size={16} /> {t}</li>)}</ul>
-            <Button variant="secondary" className="mt-6">Planı idarə et</Button>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">E-poçt</dt>
+              <dd className="font-medium">{user?.email}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">Təşkilat</dt>
+              <dd className="font-medium">{org?.name}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted">Rol</dt>
+              <dd>
+                <Badge tone="blue">{role}</Badge>
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-5">
+            <Button variant="secondary" onClick={() => void logout()}>
+              Çıxış et
+            </Button>
           </div>
-        </div>
+        </Card>
+
+        <Card>
+          <h2 className="text-xl font-semibold">Məlumatların ixracı</h2>
+          <p className="mt-2 text-sm text-muted">
+            Fərdi məlumatlar haqqında qanunun (998-IIIQ) tələblərinə uyğun olaraq bütün məlumatlarınızı JSON formatında yükləyə
+            bilərsiniz: profil, satışlar, xərclər, qaimələr, müqavilələr, kontragentlər, öhdəliklər.
+          </p>
+          <div className="mt-4">
+            <Button variant="secondary" className="flex items-center gap-2" onClick={() => void exportData()}>
+              <Download size={16} /> JSON yüklə
+            </Button>
+          </div>
+        </Card>
+
+        <Card>
+          <h2 className="text-xl font-semibold">Rəy və dəstək</h2>
+          <form className="mt-3 space-y-3" onSubmit={sendFeedback}>
+            <TextArea label="Rəyiniz" value={feedback} onChange={setFeedback} rows={3} placeholder="Nəyi yaxşılaşdırmaq olar?" />
+            <Button type="submit" disabled={feedback.trim().length < 2}>
+              Göndər
+            </Button>
+          </form>
+        </Card>
+
+        <Card>
+          <h2 className="text-xl font-semibold text-red-700">Hesabın silinməsi</h2>
+          <p className="mt-2 text-sm text-muted">
+            Bu əməliyyat təşkilatın bütün məlumatlarını (satış, qaimə, müqavilə, öhdəlik) geri qaytarılmadan silir. Təsdiq üçün{" "}
+            <b>SİL</b> yazın.
+          </p>
+          <div className="mt-3 space-y-3">
+            <Input label="Təsdiq" value={confirmation} onChange={setConfirmation} placeholder="SİL" />
+            <Button
+              className="flex items-center gap-2"
+              disabled={confirmation !== "SİL" || busy || role !== "owner"}
+              onClick={() => void deleteAccount()}
+            >
+              <Trash2 size={16} /> {busy ? "Silinir..." : "Hesabı sil"}
+            </Button>
+            {role !== "owner" && <Notice tone="warn">Yalnız sahib rolu hesabı silə bilər.</Notice>}
+          </div>
+        </Card>
       </div>
 
-      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-        <p className="text-sm text-muted">Dəyişikliklər yalnız saxladıqdan sonra tətbiq olunur.</p>
-        <div className="flex gap-3"><Button variant="secondary" className="h-12">Ləğv et</Button><Button arrow className="h-12">Dəyişiklikləri saxla</Button></div>
-      </div>
+      <Card>
+        <h2 className="text-xl font-semibold">Məxfilik və razılıq</h2>
+        <ul className="mt-3 space-y-2 text-sm text-muted">
+          <li>• Qeydiyyatda fərdi məlumatların işlənməsinə razılıq alınır və `consents` cədvəlində saxlanılır.</li>
+          <li>• AI modelinə yalnız rəqəmsal göstəricilər və seçilmiş sənəd parçaları göndərilir; xarici model üçün razılıq tələb olunur.</li>
+          <li>• Sorğular 7 iş günü ərzində cavablandırılır; məlumatların xaricə ötürülməsi məhdudlaşdırılır.</li>
+          <li>• Bütün əməliyyatlar audit jurnalında qeyd olunur.</li>
+        </ul>
+      </Card>
     </>
   );
 }

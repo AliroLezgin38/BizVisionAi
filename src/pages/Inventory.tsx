@@ -1,0 +1,465 @@
+import { useMemo, useState } from "react";
+import { ArrowUpRight, Package, Search } from "lucide-react";
+import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import { Empty, ErrorNote, Loading, Modal, Notice, Select } from "../components/ui/State";
+import { api } from "../lib/api";
+import { azn, formatDate, formatMonth, useAsync } from "../lib/format";
+
+interface InventoryRow {
+  id: string;
+  sku: string;
+  name: string;
+  category: string;
+  brand: string;
+  unit: string;
+  costPrice: number;
+  salePrice: number;
+  stockQty: number;
+  minStock: number;
+  stockValue: number;
+  stockStatus: "out" | "low" | "ok";
+  soldQty: number;
+  revenue: number;
+  profit: number;
+  margin: number;
+  orders: number;
+  soldQty30: number;
+  revenue30: number;
+  soldQty90: number;
+  lastSaleAt: string | null;
+  daysCover: number | null;
+}
+
+interface InventoryData {
+  products: InventoryRow[];
+  summary: {
+    products: number;
+    stockUnits: number;
+    stockValue: number;
+    lowStock: number;
+    outOfStock: number;
+    soldQty30: number;
+    revenue30: number;
+    revenue: number;
+    profit: number;
+  };
+  asOf: string;
+  window: { from30: string; from90: string; to: string };
+}
+
+interface ProductStats {
+  product: {
+    id: string;
+    sku: string;
+    name: string;
+    category: string;
+    brand: string;
+    unit: string;
+    costPrice: number;
+    salePrice: number;
+    stockQty: number;
+    minStock: number;
+  };
+  totals: {
+    qty: number;
+    revenue: number;
+    vat: number;
+    profit: number;
+    margin: number;
+    orders: number;
+    averagePrice: number;
+    firstSaleAt: string | null;
+    lastSaleAt: string | null;
+  };
+  windows: { d30: { qty: number; revenue: number; profit: number }; d90: { qty: number; revenue: number; profit: number } };
+  monthly: { month: string; qty: number; revenue: number; profit: number }[];
+  channels: { channel: string; qty: number; revenue: number; orders: number }[];
+  customers: { name: string; qty: number; revenue: number; orders: number }[];
+  recentSales: {
+    id: string;
+    occurredOn: string;
+    customer: string;
+    qty: number;
+    unitPrice: number;
+    amount: number;
+    vat: number;
+    channel: string;
+  }[];
+  stock: { qty: number; min: number; value: number; status: "out" | "low" | "ok"; daysCover: number | null };
+  pricing: {
+    cost: number;
+    sale: number;
+    marginPerUnit: number;
+    markup: number;
+    potentialStockValue: number;
+  };
+  asOf: string;
+}
+
+const STOCK_STATUS: Record<string, { label: string; tone: "green" | "amber" | "gray" }> = {
+  ok: { label: "Stokda", tone: "green" },
+  low: { label: "Azalır", tone: "amber" },
+  out: { label: "Bitib", tone: "gray" },
+};
+
+function ProductDetails({ productId, onClose }: { productId: string; onClose: () => void }) {
+  const stats = useAsync(() => api.get<ProductStats>(`/products/${productId}/stats?months=12`), [productId]);
+  const data = stats.data;
+
+  return (
+    <Modal title={data ? `${data.product.name} — satış statistikası` : "Məhsul statistikası"} onClose={onClose} wide>
+      {stats.loading ? (
+        <Loading />
+      ) : stats.error ? (
+        <ErrorNote message={stats.error} />
+      ) : data ? (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl bg-surface p-3">
+              <div className="text-xs text-muted">Satılan miqdar</div>
+              <div className="mt-1 text-lg font-semibold">
+                {data.totals.qty} <span className="text-xs font-normal text-muted">{data.product.unit}</span>
+              </div>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <div className="text-xs text-muted">Gəlir</div>
+              <div className="mt-1 text-lg font-semibold">{azn(data.totals.revenue)}</div>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <div className="text-xs text-muted">Mənfəət</div>
+              <div className="mt-1 text-lg font-semibold">{azn(data.totals.profit)}</div>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <div className="text-xs text-muted">Marja</div>
+              <div className="mt-1 text-lg font-semibold">{data.totals.margin}%</div>
+            </div>
+          </div>
+
+          <div className="grid gap-3 text-sm sm:grid-cols-2">
+            <div className="rounded-xl border border-line px-4 py-3">
+              <div className="text-xs text-muted">Stok</div>
+              <div className="mt-1">
+                {data.stock.qty} {data.product.unit} · minimum {data.stock.min} ·{" "}
+                <Badge tone={STOCK_STATUS[data.stock.status].tone}>{STOCK_STATUS[data.stock.status].label}</Badge>
+              </div>
+              <div className="mt-1 text-xs text-muted">
+                Stok dəyəri (maya ilə): {azn(data.stock.value)} · Satış dəyəri: {azn(data.pricing.potentialStockValue)}
+              </div>
+              <div className="mt-1 text-xs text-muted">
+                {data.stock.daysCover === null
+                  ? "Son 30 gündə satış olmayıb"
+                  : `30 günlük sürətlə təxminən ${data.stock.daysCover} günlük stok qalır`}
+              </div>
+            </div>
+            <div className="rounded-xl border border-line px-4 py-3">
+              <div className="text-xs text-muted">Qiymət</div>
+              <div className="mt-1">
+                Maya {azn(data.pricing.cost)} · Satış {azn(data.pricing.sale)}
+              </div>
+              <div className="mt-1 text-xs text-muted">
+                Vahid üzrə mənfəət {azn(data.pricing.marginPerUnit)} · əlavə (markup) {data.pricing.markup}%
+              </div>
+              <div className="mt-1 text-xs text-muted">
+                Orta satış qiyməti {azn(data.totals.averagePrice)} · {data.totals.orders} satış əməliyyatı
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h4 className="text-sm font-semibold">Son 12 ay üzrə satış</h4>
+            <div className="mt-2">
+              <Table head={["Ay", "Miqdar", "Gəlir", "Mənfəət"]}>
+                {data.monthly.map((row) => (
+                  <tr key={row.month}>
+                    <td>{formatMonth(row.month)}</td>
+                    <td>{row.qty}</td>
+                    <td>{azn(row.revenue)}</td>
+                    <td>{azn(row.profit)}</td>
+                  </tr>
+                ))}
+              </Table>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <h4 className="text-sm font-semibold">Kanallar üzrə</h4>
+              <div className="mt-2">
+                <Table head={["Kanal", "Miqdar", "Gəlir"]}>
+                  {data.channels.length ? (
+                    data.channels.map((row) => (
+                      <tr key={row.channel}>
+                        <td className="font-medium">{row.channel}</td>
+                        <td>{row.qty}</td>
+                        <td>{azn(row.revenue)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={3} className="text-muted">
+                        Satış yoxdur
+                      </td>
+                    </tr>
+                  )}
+                </Table>
+              </div>
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold">Ən çox alan müştərilər</h4>
+              <div className="mt-2">
+                <Table head={["Müştəri", "Miqdar", "Gəlir"]}>
+                  {data.customers.length ? (
+                    data.customers.slice(0, 5).map((row) => (
+                      <tr key={row.name}>
+                        <td className="font-medium">{row.name}</td>
+                        <td>{row.qty}</td>
+                        <td>{azn(row.revenue)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={3} className="text-muted">
+                        Satış yoxdur
+                      </td>
+                    </tr>
+                  )}
+                </Table>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h4 className="text-sm font-semibold">Son satışlar</h4>
+            <div className="mt-2">
+              <Table head={["Tarix", "Müştəri", "Miqdar", "Vahid qiymət", "Məbləğ", "Kanal"]}>
+                {data.recentSales.length ? (
+                  data.recentSales.map((row) => (
+                    <tr key={row.id}>
+                      <td className="whitespace-nowrap">{formatDate(row.occurredOn)}</td>
+                      <td>{row.customer || "—"}</td>
+                      <td>
+                        {row.qty} {data.product.unit}
+                      </td>
+                      <td>{azn(row.unitPrice)}</td>
+                      <td>{azn(row.amount)}</td>
+                      <td className="text-muted">{row.channel}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="text-muted">
+                      Satış yoxdur
+                    </td>
+                  </tr>
+                )}
+              </Table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <Empty title="Məlumat yoxdur" />
+      )}
+    </Modal>
+  );
+}
+
+export default function Inventory() {
+  const inventory = useAsync(() => api.get<InventoryData>("/inventory"), []);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [sort, setSort] = useState("revenue30");
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const rows = useMemo(() => {
+    const all = inventory.data?.products ?? [];
+    const term = search.trim().toLowerCase();
+    const filtered = all.filter((row) => {
+      if (status !== "all" && row.stockStatus !== status) return false;
+      if (!term) return true;
+      return (
+        row.name.toLowerCase().includes(term) ||
+        row.sku.toLowerCase().includes(term) ||
+        row.category.toLowerCase().includes(term) ||
+        row.brand.toLowerCase().includes(term)
+      );
+    });
+    const sorters: Record<string, (a: InventoryRow, b: InventoryRow) => number> = {
+      revenue30: (a, b) => b.revenue30 - a.revenue30,
+      revenue: (a, b) => b.revenue - a.revenue,
+      sold30: (a, b) => b.soldQty30 - a.soldQty30,
+      margin: (a, b) => b.margin - a.margin,
+      stock: (a, b) => b.stockValue - a.stockValue,
+      name: (a, b) => a.name.localeCompare(b.name, "az"),
+    };
+    return filtered.slice().sort(sorters[sort] ?? sorters.revenue30);
+  }, [inventory.data, search, status, sort]);
+
+  const summary = inventory.data?.summary;
+
+  return (
+    <>
+      <PageHeader
+        title="Anbar və məhsul satışları"
+        subtitle="Stok qalığı, maya və satış qiyməti, məhsul üzrə satış statistikası — hamısı bazadakı məhsul və satış qeydlərindən hesablanır."
+        actions={
+          <Button variant="secondary" className="h-12" onClick={() => inventory.reload()} disabled={inventory.loading}>
+            Yenilə
+          </Button>
+        }
+      />
+
+      {inventory.error && <ErrorNote message={inventory.error} />}
+
+      {inventory.loading ? (
+        <Loading />
+      ) : inventory.data ? (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label="Məhsul sayı"
+              value={String(summary?.products ?? 0)}
+              note={`${summary?.stockUnits ?? 0} ədəd stokda`}
+            />
+            <StatCard
+              label="Stok dəyəri (maya ilə)"
+              value={azn(summary?.stockValue ?? 0)}
+              note={`${summary?.lowStock ?? 0} azalır · ${summary?.outOfStock ?? 0} bitib`}
+            />
+            <StatCard
+              label="Son 30 gün — satılan"
+              value={`${summary?.soldQty30 ?? 0} ədəd`}
+              note={`${azn(summary?.revenue30 ?? 0)} gəlir`}
+            />
+            <StatCard
+              label="Bütün dövr — gəlir"
+              value={azn(summary?.revenue ?? 0)}
+              note={`${azn(summary?.profit ?? 0)} mənfəət`}
+            />
+          </div>
+
+          <Card>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h2 className="text-xl font-semibold">Məhsullar</h2>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-muted">Axtarış</span>
+                  <div className="flex h-11 items-center gap-2 rounded-xl border border-line bg-white px-3">
+                    <Search size={15} className="text-muted" />
+                    <input
+                      value={search}
+                      onChange={(event) => setSearch(event.target.value)}
+                      placeholder="Ad, SKU, kateqoriya..."
+                      className="w-48 bg-transparent text-sm outline-none"
+                    />
+                  </div>
+                </label>
+                <div className="w-44">
+                  <Select
+                    label="Stok statusu"
+                    value={status}
+                    onChange={setStatus}
+                    options={[
+                      { value: "all", label: "Hamısı" },
+                      { value: "ok", label: "Stokda" },
+                      { value: "low", label: "Azalır" },
+                      { value: "out", label: "Bitib" },
+                    ]}
+                  />
+                </div>
+                <div className="w-52">
+                  <Select
+                    label="Sıralama"
+                    value={sort}
+                    onChange={setSort}
+                    options={[
+                      { value: "revenue30", label: "30 günlük gəlir" },
+                      { value: "revenue", label: "Ümumi gəlir" },
+                      { value: "sold30", label: "30 günlük satış" },
+                      { value: "margin", label: "Marja" },
+                      { value: "stock", label: "Stok dəyəri" },
+                      { value: "name", label: "Ad (A–Z)" },
+                    ]}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              {rows.length ? (
+                <Table
+                  head={["Məhsul", "Stok", "Qiymət", "Son 30 gün", "Bütün dövr", "Marja", "Son satış", ""]}
+                >
+                  {rows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <div className="font-medium">{row.name}</div>
+                        <div className="text-xs text-muted">
+                          {row.sku}
+                          {row.category ? ` · ${row.category}` : ""}
+                          {row.brand ? ` · ${row.brand}` : ""}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">
+                            {row.stockQty} {row.unit}
+                          </span>
+                          <Badge tone={STOCK_STATUS[row.stockStatus].tone}>
+                            {STOCK_STATUS[row.stockStatus].label}
+                          </Badge>
+                        </div>
+                        <div className="text-xs text-muted">min. {row.minStock}</div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div>{azn(row.salePrice)}</div>
+                        <div className="text-xs text-muted">maya {azn(row.costPrice)}</div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div>{row.soldQty30} ədəd</div>
+                        <div className="text-xs text-muted">{azn(row.revenue30)}</div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div>{row.soldQty} ədəd</div>
+                        <div className="text-xs text-muted">{azn(row.revenue)}</div>
+                      </td>
+                      <td className="whitespace-nowrap">{row.margin}%</td>
+                      <td className="whitespace-nowrap text-muted">
+                        {row.lastSaleAt ? formatDate(row.lastSaleAt) : "—"}
+                      </td>
+                      <td>
+                        <button
+                          onClick={() => setSelected(row.id)}
+                          className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface"
+                        >
+                          <ArrowUpRight size={14} /> Detallı
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : (
+                <Empty
+                  title="Məhsul tapılmadı"
+                  text="Axtarış və ya stok filtri heç bir məhsula uyğun gəlmir."
+                />
+              )}
+            </div>
+          </Card>
+
+          <Notice>
+            <span className="inline-flex items-center gap-2">
+              <Package size={16} />
+              Stok və satış rəqəmləri məhsul kartlarındakı qiymətlərdən və satış qeydlərindən hesablanır; ləğv edilmiş
+              satışlar nəzərə alınmır. 30 günlük pəncərə: {formatDate(inventory.data.window.from30)} –{" "}
+              {formatDate(inventory.data.window.to)}.
+            </span>
+          </Notice>
+        </>
+      ) : (
+        <Empty title="Məlumat yoxdur" />
+      )}
+
+      {selected && <ProductDetails productId={selected} onClose={() => setSelected(null)} />}
+    </>
+  );
+}

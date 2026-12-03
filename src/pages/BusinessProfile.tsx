@@ -1,57 +1,197 @@
-import { Check, ExternalLink } from "lucide-react";
-import { Button, Card, Field, PageHeader, Tabs, TextLink, Badge } from "../components/ui";
+import { useEffect, useState } from "react";
+import { Card, PageHeader, Badge, Button } from "../components/ui";
+import { ErrorNote, Input, Loading, Notice, Select } from "../components/ui/State";
+import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { fromInput, TAX_MODES } from "../lib/format";
 
+interface FormState {
+  legalName: string;
+  voen: string;
+  legalForm: string;
+  taxMode: string;
+  sector: string;
+  address: string;
+  email: string;
+  phone: string;
+  employeesCount: string;
+  monthlyPayroll: string;
+}
+
+const empty: FormState = {
+  legalName: "",
+  voen: "",
+  legalForm: "MMC",
+  taxMode: "vat",
+  sector: "",
+  address: "",
+  email: "",
+  phone: "",
+  employeesCount: "0",
+  monthlyPayroll: "0",
+};
 
 export default function BusinessProfile() {
+  const { profile, refresh, role } = useAuth();
+  const [form, setForm] = useState<FormState>(empty);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    setForm({
+      legalName: profile.legal_name,
+      voen: profile.voen,
+      legalForm: profile.legal_form || "MMC",
+      taxMode: profile.tax_mode,
+      sector: profile.sector ?? "",
+      address: profile.address ?? "",
+      email: profile.email ?? "",
+      phone: profile.phone ?? "",
+      employeesCount: String(profile.employees_count ?? 0),
+      monthlyPayroll: String((profile.monthly_payroll ?? 0) / 100),
+    });
+  }, [profile]);
+
+  if (!profile) return <Loading />;
+
+  const editable = role === "owner" || role === "accountant";
+
+  function set<K extends keyof FormState>(key: K, value: string) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setSaved(false);
+  }
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      await api.put("/profile", {
+        legalName: form.legalName,
+        voen: form.voen,
+        legalForm: form.legalForm,
+        taxMode: form.taxMode,
+        sector: form.sector,
+        address: form.address,
+        email: form.email,
+        phone: form.phone,
+        employeesCount: Number(form.employeesCount) || 0,
+        monthlyPayroll: fromInput(form.monthlyPayroll),
+      });
+      await refresh();
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Yadda saxlanmadı");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <>
-      <PageHeader title="Biznes profili" subtitle="Düzgün məlumatlar daha dəqiq analitika deməkdir." actions={<Badge tone="green" className="px-3.5 py-2"><Check size={14} /> Təsdiqlənmiş biznes</Badge>} />
-      <Tabs items={["Ümumi məlumatlar", "Vergi məlumatları", "Bank rekvizitləri", "Komanda"]} />
+      <PageHeader
+        title="Biznes profili"
+        subtitle="VÖEN, vergi rejimi və işçi sayı bütün hesablamaların əsasını təşkil edir."
+        actions={<Badge tone="blue">Vergi rejimi: {TAX_MODES[profile.tax_mode]}</Badge>}
+      />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <Card className="sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="grid h-[72px] w-[72px] place-items-center rounded-2xl bg-brand-50 text-2xl font-semibold text-brand">CR</div>
-              <div><div className="text-2xl font-semibold">Caspian Retail MMC</div><div className="mt-1 text-sm text-muted">Pərakəndə satış · Bakı, Azərbaycan</div></div>
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <Card>
+          <form className="space-y-4" onSubmit={save}>
+            {error && <ErrorNote message={error} />}
+            {saved && <Notice tone="success">Profil yeniləndi.</Notice>}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Hüquqi ad" value={form.legalName} onChange={(v) => set("legalName", v)} required />
+              <Input
+                label="VÖEN"
+                value={form.voen}
+                onChange={(v) => set("voen", v.replace(/\D/g, "").slice(0, 10))}
+                hint="10 rəqəm"
+                required
+              />
             </div>
-            <Button variant="secondary">Loqonu dəyiş</Button>
-          </div>
 
-          <h3 className="mb-5 mt-8 text-xl font-semibold">Əsas məlumatlar</h3>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Biznesin adı" value="Caspian Retail MMC" />
-            <Field label="Hüquqi forma" value="Məhdud Məsuliyyətli Cəmiyyət" select />
-            <Field label="VÖEN" value="1301234561" />
-            <Field label="Fəaliyyət sahəsi" value="Pərakəndə satış" select />
-            <Field label="E-poçt ünvanı" value="info@caspianretail.az" />
-            <Field label="Telefon nömrəsi" value="+994 50 123 45 67" />
-            <Field className="sm:col-span-2" label="Hüquqi ünvan" value="Azərbaycan, Bakı şəhəri, Nizami küçəsi 42" />
-            <Field label="Əsas valyuta" value="AZN — Azərbaycan manatı" select />
-            <Field label="Vergi statusu" value="ƏDV ödəyicisi" select />
-          </div>
-          <p className="mt-6 text-sm text-muted">Son yenilənmə: 18 Noyabr 2026</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Select
+                label="Hüquqi forma"
+                value={form.legalForm}
+                onChange={(v) => set("legalForm", v)}
+                options={[
+                  { value: "MMC", label: "MMC" },
+                  { value: "Fərdi sahibkar", label: "Fərdi sahibkar" },
+                  { value: "ASC", label: "ASC" },
+                  { value: "QSC", label: "QSC" },
+                ]}
+              />
+              <Select
+                label="Vergi rejimi"
+                value={form.taxMode}
+                onChange={(v) => set("taxMode", v)}
+                options={Object.entries(TAX_MODES).map(([value, label]) => ({ value, label }))}
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Fəaliyyət sahəsi" value={form.sector} onChange={(v) => set("sector", v)} />
+              <Input label="Telefon" value={form.phone} onChange={(v) => set("phone", v)} />
+            </div>
+
+            <Input label="Ünvan" value={form.address} onChange={(v) => set("address", v)} />
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Input label="E-poçt" type="email" value={form.email} onChange={(v) => set("email", v)} />
+              <Input label="İşçi sayı" type="number" min={0} value={form.employeesCount} onChange={(v) => set("employeesCount", v)} />
+              <Input
+                label="Aylıq əməkhaqqı fondu (AZN)"
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.monthlyPayroll}
+                onChange={(v) => set("monthlyPayroll", v)}
+                hint="Bütün işçilərin brüt cəmi"
+              />
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <Button type="submit" disabled={!editable || saving}>
+                {saving ? "Yadda saxlanılır..." : "Yadda saxla"}
+              </Button>
+            </div>
+            {!editable && <Notice tone="warn">Bu rolu olan istifadəçi profili dəyişə bilməz.</Notice>}
+          </form>
         </Card>
 
         <div className="space-y-6">
           <Card>
-            <div className="flex items-center gap-3"><h3 className="text-xl font-semibold">Profilin tamamlanması</h3><span className="font-semibold text-brand">85%</span></div>
-            <div className="mt-5 h-1.5 rounded-full bg-brand-50"><div className="h-full w-[85%] rounded-full bg-brand" /></div>
-            <div className="mt-5 font-medium">Yalnız bir addım qalıb.</div>
-            <p className="mt-3 text-sm leading-relaxed text-muted">Bank rekvizitlərini əlavə edərək müqavilələri avtomatik doldurun.</p>
-            <div className="mt-4"><TextLink>Bank məlumatlarını əlavə et</TextLink></div>
+            <h2 className="text-lg font-semibold">Vergi rejiminin təsiri</h2>
+            <ul className="mt-4 space-y-3 text-sm text-muted">
+              <li>
+                <span className="font-medium text-ink">ƏDV ödəyicisi:</span> satışa 18% ƏDV, bəyannamə hər ayın 20-dək.
+              </li>
+              <li>
+                <span className="font-medium text-ink">Sadələşdirilmiş:</span> dövriyyədən 2% (iaşə 8%, nağdsız POS iaşə 6%), rüblük.
+              </li>
+              <li>
+                <span className="font-medium text-ink">Mənfəət vergisi:</span> mənfəətdən 20%, illik bəyannamə 31 mart.
+              </li>
+            </ul>
+            <p className="mt-4 text-xs text-muted">
+              Dərəcələr Vergi Məcəlləsinə əsasən kodda saxlanılır; dəyişiklik üçün admin təsdiqi tələb olunur.
+            </p>
           </Card>
+
           <Card>
-            <h3 className="text-xl font-semibold">Qoşulmuş xidmətlər</h3>
-            <div className="mt-5 flex items-start justify-between"><div><div className="font-medium">POS sistemi</div><div className="mt-1 text-sm text-muted">Son sinxronizasiya: 10:42</div></div><Badge tone="green">Aktiv</Badge></div>
-            <div className="mt-5 flex items-start justify-between"><div><div className="font-medium">Mühasibə giriş</div><div className="mt-1 text-sm text-muted">muhasib@caspianretail.az</div></div><ExternalLink size={16} className="text-brand" /></div>
-            <div className="mt-5"><TextLink>İnteqrasiyaları idarə et</TextLink></div>
+            <h2 className="text-lg font-semibold">Öhdəliklər</h2>
+            <p className="mt-3 text-sm text-muted">
+              Əməkhaqqı ödənişləri hər ayın 15-dək, ƏDV 20-dək, sadələşdirilmiş vergi rübdən sonrakı ayın 20-dək ödənilir. Bayram
+              gününə düşərsə, son tarix növbəti iş gününə keçir.
+            </p>
           </Card>
-          <div className="rounded-2xl border border-brand/10 bg-brand-50 p-6"><div className="text-lg font-semibold">Məlumatlarınız qorunur</div><p className="mt-3 text-sm leading-relaxed text-muted">Biznes məlumatlarınız şifrələnir və yalnız icazə verdiyiniz şəxslərlə paylaşılır.</p></div>
         </div>
       </div>
-
-      <div className="flex justify-end gap-3"><Button variant="secondary" className="h-12">Ləğv et</Button><Button arrow className="h-12">Dəyişiklikləri saxla</Button></div>
     </>
   );
 }

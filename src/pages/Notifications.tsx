@@ -1,55 +1,103 @@
-import { AlertCircle, ArrowDown, ArrowUpRight, Check, Sparkles } from "lucide-react";
-import { Badge, Button, Card, PageHeader, Tabs, TextLink, Toggle } from "../components/ui";
-import type { ReactNode } from "react";
-import { AZN , cx} from "../lib/utils";
+import { useState } from "react";
+import { Bell, CheckCheck } from "lucide-react";
+import { Badge, Button, Card, PageHeader } from "../components/ui";
+import { Empty, ErrorNote, Loading } from "../components/ui/State";
+import { api } from "../lib/api";
+import { formatDate, useAsync } from "../lib/format";
 
-type Item = { icon: ReactNode; bg: string; title: string; text: string; meta: string; unread?: boolean };
-const items: Item[] = [
-  { icon: <AlertCircle size={20} />, bg: "bg-amber-50 text-amber-700", title: "Vergi ödəliyinizin son tarixi bu gündür", text: `ƏDV bəyannaməsi · Oktyabr 2026 · ${AZN} 1,940. Öhdəliyə bax və ödənişi mühasibinizlə dəqiqləşdirin.`, meta: "10 dəqiqə əvvəl · Vergi", unread: true },
-  { icon: <ArrowDown size={20} />, bg: "bg-amber-50 text-amber-700", title: "3 məhsulda stok azalır", text: "Simsiz qulaqcıq, USB-C Hub və SSD üçün təchizatı planlayın.", meta: "35 dəqiqə əvvəl · Stok", unread: true },
-  { icon: <Sparkles size={20} />, bg: "bg-ai text-ai-text", title: "AI biznesiniz üçün 3 yeni fürsət tapdı", text: "Yeni trend siqnallarına baxın və növbəti addımınızı seçin.", meta: "1 saat əvvəl · AI siqnalları", unread: true },
-  { icon: <Check size={20} />, bg: "bg-emerald-50 text-emerald-700", title: "Satış məlumatları uğurla idxal edildi", text: "sales_november.xlsx · 1,284 sətir · Xəta aşkarlanmadı.", meta: "Dünən, 16:45 · Sistem" },
-  { icon: <ArrowUpRight size={20} />, bg: "bg-brand-50 text-brand", title: "Müqavilə imzalandı", text: "Araz Market MMC satış müqaviləsini imzaladı.", meta: "Dünən, 14:20 · Müqavilələr" },
-];
+interface Notification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+const KIND: Record<string, { label: string; tone: "blue" | "amber" | "green" | "gray" }> = {
+  reminder: { label: "Xatırlatma", tone: "amber" },
+  success: { label: "Uğur", tone: "green" },
+  info: { label: "Məlumat", tone: "blue" },
+};
 
 export default function Notifications() {
+  const [error, setError] = useState<string | null>(null);
+  const list = useAsync(() => api.get<{ notifications: Notification[] }>("/notifications"), []);
+
+  async function markRead(id: string) {
+    await api.patch(`/notifications/${id}`, {});
+    list.reload();
+  }
+
+  async function markAll() {
+    setError(null);
+    try {
+      await api.post("/notifications/read-all", {});
+      list.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Alınmadı");
+    }
+  }
+
+  const items = list.data?.notifications ?? [];
+  const unread = items.filter((item) => !item.read_at);
+
   return (
     <>
-      <PageHeader title="Bildirişlər" subtitle="Biznesiniz üçün vacib olan heç nəyi qaçırmayın." actions={<Button variant="secondary" className="h-12">✓ Hamısını oxunmuş et</Button>} />
-      <Tabs items={["Hamısı", "Oxunmamış · 3", "Vergi", "AI siqnalları", "Sistem"]} />
+      <PageHeader
+        title="Bildirişlər"
+        subtitle="Vergi son tarixləri, ödənişlər və sistem hadisələri."
+        actions={
+          unread.length > 0 && (
+            <Button variant="secondary" className="h-12 flex items-center gap-2" onClick={() => void markAll()}>
+              <CheckCheck size={16} /> Hamısını oxu
+            </Button>
+          )
+        }
+      />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <Card className="sm:p-6">
-          <div className="flex items-center justify-between"><h2 className="text-xl font-semibold">Son yeniliklər</h2><Badge tone="blue" className="px-3 py-1.5 text-sm">3 oxunmamış</Badge></div>
-          <div className="mt-5 space-y-3">
-            {items.map((n) => (
-              <div key={n.title} className={cx("flex items-start gap-4 rounded-2xl p-4 sm:p-5", n.unread ? "bg-surface" : "")}>
-                <div className={cx("grid h-12 w-12 shrink-0 place-items-center rounded-xl", n.bg)}>{n.icon}</div>
-                <div className="min-w-0 flex-1"><div className="font-semibold">{n.title}</div><p className="mt-2 text-sm leading-relaxed text-muted">{n.text}</p><div className="mt-3 text-xs text-muted">{n.meta}</div></div>
-                {n.unread && <i className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand" />}
-              </div>
-            ))}
-          </div>
-        </Card>
+      {error && <ErrorNote message={error} />}
 
-        <div className="space-y-6 self-start">
-          <Card>
-            <h3 className="text-xl font-semibold">Bildiriş seçimləri</h3>
-            <p className="mt-3 text-sm text-muted">Sizin üçün vacib olanı seçin.</p>
-            <div className="mt-6 space-y-7">
-              {[["Vergi xatırlatmaları", true], ["AI tövsiyələri", true], ["Stok xəbərdarlıqları", true], ["Marketinq yenilikləri", false]].map(([l, on]) => (
-                <div key={String(l)} className="flex items-center justify-between"><span className="font-medium">{l}</span><Toggle defaultOn={Boolean(on)} /></div>
+      <Card>
+        <div className="flex items-center gap-2">
+          <Bell size={20} className="text-brand" />
+          <h2 className="text-xl font-semibold">Bütün bildirişlər</h2>
+          {unread.length > 0 && <Badge tone="amber">{unread.length} oxunmamış</Badge>}
+        </div>
+
+        <div className="mt-4">
+          {list.loading ? (
+            <Loading />
+          ) : items.length ? (
+            <div className="space-y-2">
+              {items.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 ${
+                    item.read_at ? "border-line" : "border-brand/40 bg-brand-50/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{item.title}</span>
+                      <Badge tone={KIND[item.kind]?.tone ?? "gray"}>{KIND[item.kind]?.label ?? item.kind}</Badge>
+                    </div>
+                    <div className="mt-1 text-sm text-muted">{item.body}</div>
+                    <div className="mt-1 text-xs text-muted">{formatDate(item.created_at.slice(0, 10))}</div>
+                  </div>
+                  {!item.read_at && (
+                    <button onClick={() => void markRead(item.id)} className="whitespace-nowrap text-xs text-brand">
+                      Oxundu
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
-            <div className="mt-8"><TextLink>Bütün seçimləri idarə et</TextLink></div>
-          </Card>
-          <div className="rounded-2xl border border-ai-line bg-ai p-6">
-            <h3 className="text-xl font-semibold">Həmişə xəbərdar olun</h3>
-            <p className="mt-4 text-sm leading-relaxed text-muted">Vacib bildirişlər e-poçtunuza da göndərilir. Vergi xatırlatmaları son tarixdən 3 gün və 1 gün əvvəl çatdırılır.</p>
-            <Badge tone="green" className="mt-5"><Check size={14} /> E-poçt təsdiqlənib</Badge>
-          </div>
+          ) : (
+            <Empty title="Bildiriş yoxdur" text="Vergi son tarixi yaxınlaşdıqda burada xəbərdarlıq görünəcək." />
+          )}
         </div>
-      </div>
+      </Card>
     </>
   );
 }
