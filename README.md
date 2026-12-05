@@ -44,6 +44,34 @@ npm run dev
 | `VOEN_AUTOCHECK` | e-taxes yoxlaması (default `false`, hüquqi baxış tələb edir) |
 | `PDF_FONT_PATH` | AZ hərfləri olan TTF (default: sistem fontları avtomatik yoxlanılır) |
 
+## Vercel-də deploy (tək layihə)
+
+Frontend və API **eyni Vercel layihəsində** deploy olunur — iki ayrı layihə lazım deyil:
+
+- `api/[...path].js` — bütün `/api/*` sorğularını qəbul edən tək serverless funksiya; Express tətbiqi `server/dist/serverless.js`-dən yüklənir.
+- `dist` — Vite ilə yığılmış statik frontend (`outputDirectory`).
+- `vercel.json` — `buildCommand: npm run build:all` (UI + API birlikdə), SPA fallback → `/index.html`.
+
+```bash
+npm i -g vercel   # bir dəfə
+vercel            # preview deploy
+vercel --prod     # production deploy
+```
+
+Vercel → Project → Settings → Environment Variables:
+
+| Dəyişən | Dəyər |
+| --- | --- |
+| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas bağlantısı (mütləq) |
+| `AUTH_SECRET` | uzun təsadüfi sətir |
+| `APP_ORIGIN` | `https://<layihə>.vercel.app` |
+| `COOKIE_SECURE` | `true` |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL` | chat modeli (məs. Groq) |
+| `AI_EMBED_BASE_URL`, `AI_EMBED_API_KEY`, `AI_EMBED_MODEL` | embedding provayderi (məs. Gemini) |
+| `SEED_DEMO` | `true` — demo hesabı da yaradılsın (istəyə bağlı) |
+
+Qeyd: funksiya hər soyuq startda seed/reindex addımlarını idempotent şəkildə icra edir. PDF ixracı üçün AZ hərfli TTF faylını `PDF_FONT_PATH` ilə vermək lazımdır — Vercel mühitində sistem fontları yoxdur.
+
 ## Funksiyalar
 
 - **Auth və multi-tenant:** scrypt + opaque sessiya cookie, təşkilat (org) və rollar — `owner`, `accountant`, `viewer`, platforma `admin`.

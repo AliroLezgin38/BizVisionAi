@@ -21,6 +21,9 @@ function int(value: string | undefined, fallback: number): number {
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: int(process.env.PORT, 8787),
+  // Serverless deploys run with NODE_ENV=production; set SEED_DEMO=true when the
+  // demo organization (demo@bizvision.az) should be created there as well.
+  seedDemo: bool(process.env.SEED_DEMO, false),
   appOrigin: process.env.APP_ORIGIN ?? "http://localhost:5173",
   authSecret: process.env.AUTH_SECRET ?? "dev-only-insecure-secret-change-me-please",
   cookieSecure: bool(process.env.COOKIE_SECURE, false),

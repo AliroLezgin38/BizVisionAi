@@ -1,42 +1,12 @@
-import { getDb } from "./db/client.js";
-import { migrate } from "./db/migrate.js";
-import { ensureDemoContent, seedDemo, seedKnowledge } from "./db/seed.js";
-import { seedReference } from "./db/reference.js";
-import { seedTaxRules, seedTaxModes } from "./routes/tax.js";
-import { seedContractTemplates } from "./routes/documents.js";
-import { seedPlans } from "./routes/commerce.js";
-import { seedAiSuggestions } from "./routes/ai.js";
+import { bootstrapDatabase } from "./bootstrap.js";
 import { sendDueReminders } from "./routes/commerce.js";
-import { collectSignals, generateRecommendations } from "./routes/ai.js";
 import { createApp } from "./app.js";
 import { env } from "./env.js";
 import { closeMongo, isMongoConfigured, mongoStatus } from "./lib/mongo.js";
 
 async function bootstrap() {
-  const db = await getDb();
+  const db = await bootstrapDatabase();
   console.log(`[db] connected (${db.kind})`);
-
-  await migrate(db);
-  await seedReference(db);
-  await seedTaxRules(db);
-  await seedTaxModes(db);
-  await seedContractTemplates(db);
-  await seedPlans(db);
-  await seedAiSuggestions(db);
-  await seedKnowledge(db);
-
-  if (env.nodeEnv !== "production") {
-    const demo = await seedDemo(db);
-    if (demo) {
-      console.log(`[seed] demo hesab yaradıldı: ${demo.email} / ${demo.password}`);
-    }
-    // Existing databases also get the richer dataset and fresh AI signals.
-    const scope = await ensureDemoContent(db);
-    if (scope) {
-      await collectSignals(db, scope.orgId).catch(() => []);
-      await generateRecommendations(db, scope.orgId).catch(() => []);
-    }
-  }
 
   await sendDueReminders(db).catch(() => 0);
   setInterval(
