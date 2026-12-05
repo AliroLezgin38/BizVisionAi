@@ -51,6 +51,8 @@ Frontend və API **eyni Vercel layihəsində** deploy olunur — iki ayrı layih
 - `api/[...path].js` — bütün `/api/*` sorğularını qəbul edən tək serverless funksiya; Express tətbiqi `server/dist/serverless.js`-dən yüklənir.
 - `dist` — Vite ilə yığılmış statik frontend (`outputDirectory`).
 - `vercel.json` — `buildCommand: npm run build:all` (UI + API birlikdə), SPA fallback → `/index.html`.
+- `{"source": "/api/:path*", "destination": "/api/[...path]"}` rewrite-ı **mütləqdir**: Vercel-də adi (Next.js olmayan) funksiya üçün `[...path]` fayl adı yalnız bir seqmenti tutur, ona görə bu rewrite olmadan `/api/v1/health` kimi nested yollar platformada `404 NOT_FOUND` qaytarır.
+- `assets/fonts/DejaVuSans.ttf` — PDF ixracı üçün AZ hərfli şrift repoda saxlanılır (Vercel-də sistem şriftləri yoxdur) və `includeFiles` ilə funksiyaya əlavə olunur.
 
 ```bash
 npm i -g vercel   # bir dəfə
@@ -64,13 +66,23 @@ Vercel → Project → Settings → Environment Variables:
 | --- | --- |
 | `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas bağlantısı (mütləq) |
 | `AUTH_SECRET` | uzun təsadüfi sətir |
-| `APP_ORIGIN` | `https://<layihə>.vercel.app` |
+| `APP_ORIGIN` | opsional — boşdursa Vercel-in öz domeni (`VERCEL_PROJECT_PRODUCTION_URL`) götürülür; custom domen üçün təyin edin |
 | `COOKIE_SECURE` | `true` |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL` | chat modeli (məs. Groq) |
 | `AI_EMBED_BASE_URL`, `AI_EMBED_API_KEY`, `AI_EMBED_MODEL` | embedding provayderi (məs. Gemini) |
 | `SEED_DEMO` | `true` — demo hesabı da yaradılsın (istəyə bağlı) |
 
-Qeyd: funksiya hər soyuq startda seed/reindex addımlarını idempotent şəkildə icra edir. PDF ixracı üçün AZ hərfli TTF faylını `PDF_FONT_PATH` ilə vermək lazımdır — Vercel mühitində sistem fontları yoxdur.
+Qeyd: funksiya hər soyuq startda seed/reindex addımlarını idempotent şəkildə icra edir. PDF ixracı üçün AZ hərfli şrift (`assets/fonts/DejaVuSans.ttf`) deploy ilə birlikdə göndərilir; başqa şrift istəsəniz `PDF_FONT_PATH` ilə göstərin.
+
+### «MongoDB yüklənmədi» xətası (deploy-dan sonra)
+
+Sayt açılanda `İstinad məlumatları (MongoDB) yüklənmədi` görünürsə, serverless funksiya bazaya qoşula bilmir və bütün `/api/*` sorğuları `503` qaytarır. Səbəbi tapmaq üçün brauzerde `https://<layihə>.vercel.app/api/v1/reference` açın — cavabdaki `detail` sahəsi dəqiq səbəbi göstərir. Ən çox rast gəlinən üç səbəb:
+
+1. **`MONGODB_URI` Vercel-də yoxdur.** `server/.env` git-ə düşmür (`.gitignore`), ona görə açarı Vercel → Settings → Environment Variables bölməsində `Production` (və istəsəniz `Preview`) üçün əlavə edin, sonra **yenidən deploy** edin. Dəyəri dırnaq işarələri olmadan yapışdırın: `mongodb+srv://user:pass@cluster.mongodb.net`.
+2. **Atlas IP siyahısı Vercel-i buraxmır.** Vercel funksiyalarının IP-si sabit deyil — Atlas → Network Access bölməsində `0.0.0.0/0` (və ya Vercel-in rəsmi inteqrasiyası) əlavə olunmalıdır. Yerli maşında işləyib Vercel-də işləməməsi adətən bundan olur.
+3. **Yanlış mühit / köhnə deploy.** Açar yalnız `Development` üçün verilibsə production funksiyası onu görmür; env dəyişənləri deploy zamanı oxunur, ona görə hər dəyişiklikdən sonra redeploy lazımdır.
+
+Yoxlama: `/api/v1/health` → `{"ok":true,"db":"mongo"}`. Demo hesab üçün `SEED_DEMO=true` da əlavə edin.
 
 ## Funksiyalar
 

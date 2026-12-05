@@ -95,7 +95,13 @@ export async function getDb(): Promise<Db> {
         },
         async close() {},
       };
-    })();
+    })().catch((error: unknown) => {
+      // A serverless instance stays warm between requests, so a failure must not
+      // be cached: the next invocation retries the connection instead of
+      // returning 503 until the container is recycled.
+      dbPromise = null;
+      throw error;
+    });
   }
   return dbPromise;
 }

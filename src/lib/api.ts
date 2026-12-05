@@ -48,9 +48,16 @@ async function request<T>(path: string, options: Options = {}): Promise<T> {
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         code?: string;
+        detail?: string;
         details?: unknown;
       };
-      throw new ApiError(response.status, data.error ?? "Xəta baş verdi", data.code, data.details);
+      // Startup failures carry the real cause (missing MONGODB_URI, unreachable
+      // cluster); surface it instead of a vague "service not ready" notice.
+      const message =
+        data.code === "service_unavailable" && data.detail
+          ? `${data.error ?? "Servis hazır deyil"} (${data.detail})`
+          : (data.error ?? "Xəta baş verdi");
+      throw new ApiError(response.status, message, data.code, data.details);
     }
     throw new ApiError(response.status, `Xəta baş verdi (${response.status})`);
   }

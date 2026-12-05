@@ -1,5 +1,7 @@
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import PDFDocument from "pdfkit";
 import { env } from "../env.js";
 import { formatQepik, fromQepik } from "./money.js";
@@ -9,8 +11,13 @@ import { amountInWords } from "./words.js";
 const require = createRequire(import.meta.url);
 
 /** Candidate TTF fonts; the first one that actually contains "ə" wins. */
+const RUNTIME_DIR = dirname(fileURLToPath(import.meta.url));
+
 const CANDIDATES = [
   env.pdfFontPath,
+  // Bundled with the repository: serverless hosts (Vercel) have no system fonts.
+  resolve(process.cwd(), "assets/fonts/DejaVuSans.ttf"),
+  resolve(RUNTIME_DIR, "../../../assets/fonts/DejaVuSans.ttf"),
   "C:/Windows/Fonts/segoeui.ttf",
   "C:/Windows/Fonts/arial.ttf",
   "C:/Windows/Fonts/tahoma.ttf",

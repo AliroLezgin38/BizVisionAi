@@ -4,11 +4,14 @@
   "buildCommand": "npm run build:all",
   "outputDirectory": "dist",
   "functions": {
-    "api/[...path].js": {
+    "api/**/*.js": {
       "memory": 1024,
       "maxDuration": 60,
-      "includeFiles": "server/dist/**"
+      "includeFiles": ["server/dist/**", "assets/fonts/**"]
     }
   },
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/[...path]" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }

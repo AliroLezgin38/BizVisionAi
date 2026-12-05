@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp } from "./app.js";
 import { bootstrapDatabase } from "./bootstrap.js";
+import { env } from "./env.js";
 
 /**
  * Vercel Function entry point (mounted by `api/[...path].js`).
@@ -17,6 +18,16 @@ function bootstrap(): Promise<AppHandler> {
   return bootstrapDatabase().then((db) => createApp(db) as unknown as AppHandler);
 }
 
+/** Human-readable cause, with any connection string scrubbed out. */
+function failureMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const safe = raw.replace(/mongodb(\+srv)?:\/\/\S+/gi, "mongodb://***");
+  if (!env.mongoUri) {
+    return "MONGODB_URI təyin olunmayıb — Vercel → Settings → Environment Variables bölməsində əlavə edib yenidən deploy edin.";
+  }
+  return `MongoDB-yə qoşulmaq alınmadı: ${safe}`;
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!ready) ready = bootstrap();
 
@@ -31,11 +42,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!res.headersSent) {
       res.statusCode = 503;
       res.setHeader("content-type", "application/json; charset=utf-8");
+      res.setHeader("cache-control", "no-store");
       res.end(
         JSON.stringify({
           error: "Servis hazır deyil. Bir az sonra yenidən yoxlayın.",
           code: "service_unavailable",
-          detail: error instanceof Error ? error.message : "naməlum xəta",
+          detail: failureMessage(error),
         }),
       );
     }

@@ -18,17 +18,40 @@ function int(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/** Trims a value and drops wrapping quotes people paste from `.env` files. */
+function str(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  const quoted =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")));
+  return quoted ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
+/**
+ * Public origin of this deployment. An explicit APP_ORIGIN always wins; on
+ * Vercel the platform-provided host is used so cookies, CORS and payment
+ * redirects point at the deployed domain without extra configuration.
+ */
+function defaultAppOrigin(): string {
+  const explicit = process.env.APP_ORIGIN?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const host = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || "").trim();
+  if (host) return `https://${host.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+  return "http://localhost:5173";
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: int(process.env.PORT, 8787),
   // Serverless deploys run with NODE_ENV=production; set SEED_DEMO=true when the
   // demo organization (demo@bizvision.az) should be created there as well.
   seedDemo: bool(process.env.SEED_DEMO, false),
-  appOrigin: process.env.APP_ORIGIN ?? "http://localhost:5173",
+  appOrigin: defaultAppOrigin(),
   authSecret: process.env.AUTH_SECRET ?? "dev-only-insecure-secret-change-me-please",
-  cookieSecure: bool(process.env.COOKIE_SECURE, false),
-  mongoUri: process.env.MONGODB_URI?.trim() ?? "",
-  mongoDb: process.env.MONGODB_DB?.trim() || "bizvision",
+  // Deployments serve over HTTPS, so the session cookie is Secure by default there.
+  cookieSecure: bool(process.env.COOKIE_SECURE, Boolean(process.env.VERCEL)),
+  mongoUri: str(process.env.MONGODB_URI),
+  mongoDb: str(process.env.MONGODB_DB) || "bizvision",
   ai: {
     baseUrl: (process.env.AI_BASE_URL ?? "").replace(/\/+$/, ""),
     apiKey: process.env.AI_API_KEY ?? "",
