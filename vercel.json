@@ -7,7 +7,7 @@
     "api/**/*.js": {
       "memory": 1024,
       "maxDuration": 60,
-      "includeFiles": ["server/dist/**", "assets/fonts/**"]
+      "includeFiles": "server/dist/**,assets/fonts/**"
     }
   },
   "rewrites": [
