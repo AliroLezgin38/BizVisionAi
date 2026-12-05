@@ -1,4 +1,4 @@
-import { getMongo } from "../lib/mongo.js";
+import { getMongo, lastMongoError } from "../lib/mongo.js";
 
 export type Param = unknown;
 
@@ -87,7 +87,12 @@ export async function getDb(): Promise<Db> {
   if (!dbPromise) {
     dbPromise = (async () => {
       const mongo = await getMongo();
-      if (!mongo) throw new Error("MongoDB is required but not connected");
+      if (!mongo) {
+        // Surface the driver error (auth, DNS, TLS, Atlas IP allowlist) instead
+        // of a bare "not connected", which hides the real cause in deploys.
+        const cause = lastMongoError();
+        throw new Error(cause ? `MongoDB-yə qoşulmaq alınmadı: ${cause}` : "MongoDB is required but not connected");
+      }
       return {
         kind: "mongo" as const,
         collection<T = Record<string, unknown>>(name: string) {

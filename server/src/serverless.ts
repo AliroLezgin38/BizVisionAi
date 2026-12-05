@@ -25,7 +25,15 @@ function failureMessage(error: unknown): string {
   if (!env.mongoUri) {
     return "MONGODB_URI təyin olunmayıb — Vercel → Settings → Environment Variables bölməsində əlavə edib yenidən deploy edin.";
   }
-  return `MongoDB-yə qoşulmaq alınmadı: ${safe}`;
+  const message = safe.startsWith("MongoDB") ? safe : `MongoDB-yə qoşulmaq alınmadı: ${safe}`;
+  // The most common deploy-only failure: the Atlas cluster does not allow Vercel.
+  if (/timed out|Server selection|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|allowlist|could not connect to any servers/i.test(safe)) {
+    return `${message} — Atlas → Network Access bölməsində 0.0.0.0/0 (any IP) icazəsi əlavə edin.`;
+  }
+  if (/authentication failed|bad auth|SCRAM/i.test(safe)) {
+    return `${message} — Atlas istifadəçi adı/parolu və MONGODB_URI dəyərini yoxlayın.`;
+  }
+  return message;
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {

@@ -21,6 +21,11 @@ let lastError: string | null = null;
 let lastAttemptAt = 0;
 const RETRY_AFTER_MS = 30_000;
 
+/** Last driver-level error (auth, DNS, TLS, IP allowlist) for diagnostics. */
+export function lastMongoError(): string | null {
+  return lastError;
+}
+
 export async function getMongo(): Promise<MongoDatabase | null> {
   if (!isMongoConfigured) return null;
   if (client) {
