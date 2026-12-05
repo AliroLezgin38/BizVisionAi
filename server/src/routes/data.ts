@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from "express";
 import multer from "multer";
 import * as XLSX from "xlsx";
@@ -96,32 +97,25 @@ function parseDateCell(value: unknown): string | null {
 export function dataRoutes(db: Db): Router {
   const router = Router();
 
-  // ---------------- Products ----------------
   router.get(
     "/products",
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { limit, offset } = pageParams(req);
       const search = String(req.query.search ?? "").trim();
-      const params: (string | number)[] = [auth.orgId];
-      let where = `org_id = $1`;
+      const filter: Record<string, unknown> = { org_id: auth.orgId };
       if (search) {
-        params.push(`%${search.toLowerCase()}%`);
-        where += ` AND (LOWER(name) LIKE $${params.length} OR LOWER(sku) LIKE $${params.length})`;
+        const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        filter.$or = [{ name: rx }, { sku: rx }];
       }
-      const rows = await db.query(
-        `SELECT * FROM products WHERE ${where} ORDER BY name ASC LIMIT ${limit} OFFSET ${offset}`,
-        params,
-      );
-      const total = await db.one<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM products WHERE ${where}`,
-        params,
-      );
-      res.json({ products: rows, total: Number(total?.count ?? 0) });
+      const all = await db.collection<any>("products").find(filter);
+      all.sort((a, b) => (a.name < b.name ? -1 : 1));
+      const total = all.length;
+      const products = all.slice(offset, offset + limit);
+      res.json({ products, total });
     }),
   );
 
-  /** Inventory screen: stock on hand plus sales figures per product. */
   router.get(
     "/inventory",
     handler(async (req, res) => {
@@ -130,7 +124,6 @@ export function dataRoutes(db: Db): Router {
     }),
   );
 
-  /** Detail drill-down for one product: history, monthly trend, channels, buyers. */
   router.get(
     "/products/:id/stats",
     handler(async (req, res) => {
@@ -148,24 +141,20 @@ export function dataRoutes(db: Db): Router {
       const auth = requireRole(req, "accountant");
       const body = parse(productSchema, req.body);
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO products (id, org_id, sku, name, category, brand, unit, cost_price, sale_price, stock_qty, min_stock, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [
-          id,
-          auth.orgId,
-          body.sku,
-          body.name,
-          body.category,
-          body.brand,
-          body.unit,
-          toQepik(body.costPrice),
-          toQepik(body.salePrice),
-          body.stockQty,
-          body.minStock,
-          nowIso(),
-        ],
-      );
+      await db.collection("products").insertOne({
+        id,
+        org_id: auth.orgId,
+        sku: body.sku,
+        name: body.name,
+        category: body.category,
+        brand: body.brand,
+        unit: body.unit,
+        cost_price: toQepik(body.costPrice),
+        sale_price: toQepik(body.salePrice),
+        stock_qty: body.stockQty,
+        min_stock: body.minStock,
+        created_at: nowIso(),
+      });
       await audit(db, req, "product.create", "product", id);
       res.status(201).json({ id });
     }),
@@ -176,27 +165,19 @@ export function dataRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(productSchema, req.body);
-      const existing = await db.one(`SELECT id FROM products WHERE id = $1 AND org_id = $2`, [
-        req.params.id,
-        auth.orgId,
-      ]);
+      const existing = await db.collection("products").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!existing) throw notFound("Məhsul tapılmadı");
-      await db.query(
-        `UPDATE products SET sku=$1, name=$2, category=$3, brand=$4, unit=$5, cost_price=$6,
-            sale_price=$7, stock_qty=$8, min_stock=$9 WHERE id=$10`,
-        [
-          body.sku,
-          body.name,
-          body.category,
-          body.brand,
-          body.unit,
-          toQepik(body.costPrice),
-          toQepik(body.salePrice),
-          body.stockQty,
-          body.minStock,
-          req.params.id,
-        ],
-      );
+      await db.collection("products").updateOne({ id: req.params.id }, { $set: {
+        sku: body.sku,
+        name: body.name,
+        category: body.category,
+        brand: body.brand,
+        unit: body.unit,
+        cost_price: toQepik(body.costPrice),
+        sale_price: toQepik(body.salePrice),
+        stock_qty: body.stockQty,
+        min_stock: body.minStock,
+      } });
       res.json({ ok: true });
     }),
   );
@@ -205,7 +186,7 @@ export function dataRoutes(db: Db): Router {
     "/products/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.query(`DELETE FROM products WHERE id = $1 AND org_id = $2`, [req.params.id, auth.orgId]);
+      await db.collection("products").deleteMany({ id: req.params.id, org_id: auth.orgId });
       res.json({ ok: true });
     }),
   );
@@ -219,26 +200,18 @@ export function dataRoutes(db: Db): Router {
       const from = String(req.query.from ?? "");
       const to = String(req.query.to ?? "");
       const search = String(req.query.search ?? "").trim();
-      const params: (string | number)[] = [auth.orgId];
-      let where = `org_id = $1`;
-      if (from) {
-        params.push(from);
-        where += ` AND occurred_on >= $${params.length}`;
-      }
-      if (to) {
-        params.push(to);
-        where += ` AND occurred_on <= $${params.length}`;
-      }
+      const filter: Record<string, unknown> = { org_id: auth.orgId };
+      if (from) filter.occurred_on = { ...(filter.occurred_on as object), $gte: from };
+      if (to) filter.occurred_on = { ...(filter.occurred_on as object), $lte: to };
       if (search) {
-        params.push(`%${search.toLowerCase()}%`);
-        where += ` AND (LOWER(customer_name) LIKE $${params.length} OR LOWER(product_name) LIKE $${params.length})`;
+        const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        filter.$or = [{ customer_name: rx }, { product_name: rx }];
       }
-      const rows = await db.query(
-        `SELECT * FROM sales WHERE ${where} ORDER BY occurred_on DESC, created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-        params,
-      );
-      const total = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM sales WHERE ${where}`, params);
-      res.json({ sales: rows, total: Number(total?.count ?? 0) });
+      const all = await db.collection<any>("sales").find(filter);
+      all.sort((a, b) => (a.occurred_on < b.occurred_on ? 1 : a.occurred_on > b.occurred_on ? -1 : (a.created_at < b.created_at ? 1 : -1)));
+      const total = all.length;
+      const sales = all.slice(offset, offset + limit);
+      res.json({ sales, total });
     }),
   );
 
@@ -250,33 +223,26 @@ export function dataRoutes(db: Db): Router {
       const net = toQepik(body.qty * body.unitPrice);
       const vat = percent(net, body.vatRate);
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO sales (id, org_id, occurred_on, customer_name, product_id, product_name, qty, unit_price,
-            amount, vat_amount, vat_rate, channel, status, source, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'manual',$14)`,
-        [
-          id,
-          auth.orgId,
-          body.occurredOn,
-          body.customerName,
-          body.productId ?? null,
-          body.productName,
-          body.qty,
-          toQepik(body.unitPrice),
-          net,
-          vat,
-          body.vatRate,
-          body.channel,
-          body.status,
-          nowIso(),
-        ],
-      );
+      await db.collection("sales").insertOne({
+        id,
+        org_id: auth.orgId,
+        occurred_on: body.occurredOn,
+        customer_name: body.customerName,
+        product_id: body.productId ?? null,
+        product_name: body.productName,
+        qty: body.qty,
+        unit_price: toQepik(body.unitPrice),
+        amount: net,
+        vat_amount: vat,
+        vat_rate: body.vatRate,
+        channel: body.channel,
+        status: body.status,
+        source: "manual",
+        created_at: nowIso(),
+      });
       if (body.productId && body.status !== "cancelled") {
-        await db.query(`UPDATE products SET stock_qty = stock_qty - $1 WHERE id = $2 AND org_id = $3`, [
-          body.qty,
-          body.productId,
-          auth.orgId,
-        ]);
+        const p = await db.collection<any>("products").findOne({ id: body.productId, org_id: auth.orgId });
+        if (p) await db.collection("products").updateOne({ id: body.productId }, { $set: { stock_qty: (p.stock_qty ?? 0) - body.qty } });
       }
       res.status(201).json({ id, net, vat });
     }),
@@ -286,7 +252,7 @@ export function dataRoutes(db: Db): Router {
     "/sales/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.query(`DELETE FROM sales WHERE id = $1 AND org_id = $2`, [req.params.id, auth.orgId]);
+      await db.collection("sales").deleteMany({ id: req.params.id, org_id: auth.orgId });
       res.json({ ok: true });
     }),
   );
@@ -367,45 +333,37 @@ export function dataRoutes(db: Db): Router {
         const statusText = String(get("status") ?? "").toLowerCase();
         const status = statusText.includes("ləğv") || statusText.includes("cancel") ? "cancelled" : statusText.includes("gözl") ? "pending" : "paid";
 
-        await db.query(
-          `INSERT INTO sales (id, org_id, occurred_on, customer_name, product_name, qty, unit_price,
-              amount, vat_amount, vat_rate, channel, status, source, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'import',$13)`,
-          [
-            randomUUID(),
-            auth.orgId,
-            date,
-            String(get("customer") ?? "").trim(),
-            productName,
-            qty,
-            price || Math.round(amount / qty),
-            amount,
-            vat,
-            vatRate,
-            String(get("channel") ?? "import").trim() || "import",
-            status,
-            nowIso(),
-          ],
-        );
+        await db.collection("sales").insertOne({
+          id: randomUUID(),
+          org_id: auth.orgId,
+          occurred_on: date,
+          customer_name: String(get("customer") ?? "").trim(),
+          product_name: productName,
+          qty,
+          unit_price: price || Math.round(amount / qty),
+          amount,
+          vat_amount: vat,
+          vat_rate: vatRate,
+          channel: String(get("channel") ?? "import").trim() || "import",
+          status,
+          source: "import",
+          created_at: nowIso(),
+        });
         okCount += 1;
       }
 
       const importId = randomUUID();
-      await db.query(
-        `INSERT INTO imports (id, org_id, filename, row_count, ok_count, error_count, errors, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [
-          importId,
-          auth.orgId,
-          name,
-          totalRows,
-          okCount,
-          errors.length,
-          JSON.stringify(errors.slice(0, 100)),
-          auth.userId,
-          nowIso(),
-        ],
-      );
+      await db.collection("imports").insertOne({
+        id: importId,
+        org_id: auth.orgId,
+        filename: name,
+        row_count: totalRows,
+        ok_count: okCount,
+        error_count: errors.length,
+        errors: JSON.stringify(errors.slice(0, 100)),
+        created_by: auth.userId,
+        created_at: nowIso(),
+      });
       await audit(db, req, "sales.import", "import", importId, { okCount, errors: errors.length });
       res.status(201).json({ importId, rowCount: totalRows, okCount, errorCount: errors.length, errors: errors.slice(0, 50) });
     }),
@@ -415,11 +373,9 @@ export function dataRoutes(db: Db): Router {
     "/imports",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const rows = await db.query(
-        `SELECT * FROM imports WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`,
-        [auth.orgId],
-      );
-      res.json({ imports: rows });
+      const rows = await db.collection<any>("imports").find({ org_id: auth.orgId });
+      rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      res.json({ imports: rows.slice(0, 20) });
     }),
   );
 
@@ -428,11 +384,9 @@ export function dataRoutes(db: Db): Router {
     "/expenses",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const rows = await db.query(
-        `SELECT * FROM expenses WHERE org_id = $1 ORDER BY occurred_on DESC LIMIT 100`,
-        [auth.orgId],
-      );
-      res.json({ expenses: rows });
+      const rows = await db.collection<any>("expenses").find({ org_id: auth.orgId });
+      rows.sort((a, b) => (a.occurred_on < b.occurred_on ? 1 : -1));
+      res.json({ expenses: rows.slice(0, 100) });
     }),
   );
 
@@ -450,11 +404,15 @@ export function dataRoutes(db: Db): Router {
         req.body,
       );
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO expenses (id, org_id, occurred_on, category, description, amount, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [id, auth.orgId, body.occurredOn, body.category, body.description, toQepik(body.amount), nowIso()],
-      );
+      await db.collection("expenses").insertOne({
+        id,
+        org_id: auth.orgId,
+        occurred_on: body.occurredOn,
+        category: body.category,
+        description: body.description,
+        amount: toQepik(body.amount),
+        created_at: nowIso(),
+      });
       res.status(201).json({ id });
     }),
   );
@@ -463,7 +421,7 @@ export function dataRoutes(db: Db): Router {
     "/expenses/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.query(`DELETE FROM expenses WHERE id = $1 AND org_id = $2`, [req.params.id, auth.orgId]);
+      await db.collection("expenses").deleteMany({ id: req.params.id, org_id: auth.orgId });
       res.json({ ok: true });
     }),
   );

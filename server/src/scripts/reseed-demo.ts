@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Regenerates the demo organization's data in the configured database.
  *
@@ -11,9 +12,12 @@
 import { getDb } from "../db/client.js";
 import { migrate } from "../db/migrate.js";
 import { seedKnowledge } from "../db/seed.js";
+import { seedReference } from "../db/reference.js";
 import { clearDemoContent, ensureDemoTeam, seedOrgContent } from "../db/demo-data.js";
-import { seedTaxRules } from "../routes/tax.js";
+import { seedTaxRules, seedTaxModes } from "../routes/tax.js";
 import { seedContractTemplates } from "../routes/documents.js";
+import { seedPlans } from "../routes/commerce.js";
+import { seedAiSuggestions } from "../routes/ai.js";
 import { collectSignals, generateRecommendations } from "../routes/ai.js";
 import { getProfile, refreshObligations } from "../lib/store.js";
 import { addMonths, todayIso } from "../lib/dates.js";
@@ -37,18 +41,18 @@ const TABLES = [
 async function main() {
   const db = await getDb();
   await migrate(db);
+  await seedReference(db);
   await seedTaxRules(db);
+  await seedTaxModes(db);
   await seedContractTemplates(db);
+  await seedPlans(db);
+  await seedAiSuggestions(db);
   await seedKnowledge(db);
 
-  const scope = await db.one<{ org_id: string; user_id: string; name: string }>(
-    `SELECT m.org_id, m.user_id, o.name
-       FROM memberships m
-       JOIN users u ON u.id = m.user_id
-       JOIN organizations o ON o.id = m.org_id
-      WHERE u.email = 'demo@bizvision.az'
-      LIMIT 1`,
-  );
+  const user = await db.collection<any>("users").findOne({ email: "demo@bizvision.az" });
+  const membership = user ? await db.collection<any>("memberships").findOne({ user_id: user.id }) : null;
+  const org = membership ? await db.collection<any>("organizations").findOne({ id: membership.org_id }) : null;
+  const scope = (user && membership && org) ? { org_id: membership.org_id, user_id: user.id, name: org.name } : null;
   if (!scope) {
     console.error("[reseed] demo@bizvision.az tapılmadı — əvvəlcə serveri işə salın (seed yaradacaq).");
     process.exit(1);
@@ -73,8 +77,8 @@ async function main() {
   const recommendations = await generateRecommendations(db, scope.org_id).catch(() => []);
 
   for (const table of TABLES) {
-    const row = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`);
-    console.log(`  ${table.padEnd(18)} ${row?.count ?? 0}`);
+    const count = await db.collection(table).countDocuments({});
+    console.log(`  ${table.padEnd(18)} ${count}`);
   }
   console.log(`[reseed] trend siqnalları: ${signals.length}, tövsiyələr: ${recommendations.length}`);
   console.log("[reseed] hazırdır.");

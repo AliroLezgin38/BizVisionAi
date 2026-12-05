@@ -1,9 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "./client.js";
 import { hashPassword } from "../lib/auth.js";
 import { addDays, nowIso, todayIso } from "../lib/dates.js";
 import { seedOrgContent } from "./demo-data.js";
-import { ingestDocument } from "../modules/ai/rag.js";
+import { ingestDocument, reindexChunksIfNeeded } from "../modules/ai/rag.js";
 
 const KNOWLEDGE: { title: string; source: string; category: string; body: string }[] = [
   {
@@ -54,13 +55,14 @@ AI tərəfindən hazırlanan müqavilə layihəsi hüquqi məsləhət deyil; imz
 ];
 
 export async function seedKnowledge(db: Db): Promise<void> {
-  const existing = await db.one<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM ai_documents WHERE org_id IS NULL`,
-  );
-  if (Number(existing?.count ?? 0) > 0) return;
-  for (const doc of KNOWLEDGE) {
-    await ingestDocument(db, { orgId: null, ...doc });
+  const existing = await db.collection("ai_documents").countDocuments({ org_id: null });
+  if (existing === 0) {
+    for (const doc of KNOWLEDGE) {
+      await ingestDocument(db, { orgId: null, ...doc });
+    }
+    return;
   }
+  await reindexChunksIfNeeded(db).catch(() => 0);
 }
 
 interface SeedResult {
@@ -71,45 +73,20 @@ interface SeedResult {
 }
 
 export async function seedDemo(db: Db): Promise<SeedResult | null> {
-  const existing = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM organizations`);
-  if (Number(existing?.count ?? 0) > 0) return null;
+  const existing = await db.collection("organizations").countDocuments({});
+  if (existing > 0) return null;
 
   const email = "demo@bizvision.az";
   const password = "Demo1234";
   const userId = randomUUID();
   const orgId = randomUUID();
 
-  await db.query(
-    `INSERT INTO users (id, email, password_hash, full_name, phone, role, email_verified, created_at)
-     VALUES ($1,$2,$3,$4,$5,'admin',1,$6)`,
-    [userId, email, await hashPassword(password), "Elvin Məmmədov", "+994 50 123 45 67", nowIso()],
-  );
-  await db.query(`INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1,$2,$3,$4)`, [
-    orgId,
-    "Caspian Retail MMC",
-    userId,
-    nowIso(),
-  ]);
-  await db.query(
-    `INSERT INTO memberships (id, org_id, user_id, role, created_at) VALUES ($1,$2,$3,'owner',$4)`,
-    [randomUUID(), orgId, userId, nowIso()],
-  );
-  await db.query(
-    `INSERT INTO business_profiles (org_id, legal_name, voen, legal_form, tax_mode, sector, address, email, phone,
-        currency, is_vat_payer, employees_count, monthly_payroll, updated_at)
-     VALUES ($1,$2,$3,'MMC','vat','Pərakəndə satış','Azərbaycan, Bakı şəhəri, Nizami küçəsi 42',$4,$5,'AZN',1,6,420000,$6)`,
-    [orgId, "Caspian Retail MMC", "1301234561", email, "+994 50 123 45 67", nowIso()],
-  );
-  await db.query(
-    `INSERT INTO subscriptions (id, org_id, plan, status, provider, current_period_end, created_at, updated_at)
-     VALUES ($1,$2,'pro','trialing','none',$3,$4,$4)`,
-    [randomUUID(), orgId, addDays(todayIso(), 14), nowIso()],
-  );
-  await db.query(
-    `INSERT INTO consents (id, org_id, user_id, kind, granted, version, created_at)
-     VALUES ($1,$2,$3,'personal_data',1,'1.0',$4)`,
-    [randomUUID(), orgId, userId, nowIso()],
-  );
+  await db.collection("users").insertOne({ id: userId, email, password_hash: await hashPassword(password), full_name: "Elvin Məmmədov", phone: "+994 50 123 45 67", role: "admin", email_verified: 1, created_at: nowIso() });
+  await db.collection("organizations").insertOne({ id: orgId, name: "Caspian Retail MMC", created_by: userId, created_at: nowIso() });
+  await db.collection("memberships").insertOne({ id: randomUUID(), org_id: orgId, user_id: userId, role: "owner", created_at: nowIso() });
+  await db.collection("business_profiles").insertOne({ org_id: orgId, legal_name: "Caspian Retail MMC", voen: "1301234561", legal_form: "MMC", tax_mode: "vat", sector: "Pərakəndə satış", address: "Azərbaycan, Bakı şəhəri, Nizami küçəsi 42", email, phone: "+994 50 123 45 67", currency: "AZN", is_vat_payer: 1, employees_count: 6, monthly_payroll: 420000, updated_at: nowIso() });
+  await db.collection("subscriptions").insertOne({ id: randomUUID(), org_id: orgId, plan: "pro", status: "trialing", provider: "none", current_period_end: addDays(todayIso(), 14), created_at: nowIso(), updated_at: nowIso() });
+  await db.collection("consents").insertOne({ id: randomUUID(), org_id: orgId, user_id: userId, kind: "personal_data", granted: 1, version: "1.0", created_at: nowIso() });
 
   await seedOrgContent(db, { orgId, userId });
 
@@ -121,20 +98,13 @@ export async function seedDemo(db: Db): Promise<SeedResult | null> {
  * seeded before the richer generator existed.
  */
 export async function ensureDemoContent(db: Db): Promise<{ orgId: string; userId: string } | null> {
-  const row = await db.one<{ org_id: string; user_id: string }>(
-    `SELECT m.org_id, m.user_id
-       FROM memberships m JOIN users u ON u.id = m.user_id
-      WHERE u.email = 'demo@bizvision.az'
-      LIMIT 1`,
-  );
-  if (!row) return null;
-
-  const count = await db.one<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM sales WHERE org_id = $1`,
-    [row.org_id],
-  );
-  if (Number(count?.count ?? 0) === 0) {
-    await seedOrgContent(db, { orgId: row.org_id, userId: row.user_id });
+  const user = await db.collection<any>("users").findOne({ email: "demo@bizvision.az" });
+  if (!user) return null;
+  const membership = await db.collection<any>("memberships").findOne({ user_id: user.id });
+  if (!membership) return null;
+  const salesCount = await db.collection("sales").countDocuments({ org_id: membership.org_id });
+  if (salesCount === 0) {
+    await seedOrgContent(db, { orgId: membership.org_id, userId: user.id });
   }
-  return { orgId: row.org_id, userId: row.user_id };
+  return { orgId: membership.org_id, userId: user.id };
 }

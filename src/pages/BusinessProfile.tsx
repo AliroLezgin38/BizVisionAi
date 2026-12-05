@@ -3,7 +3,9 @@ import { Card, PageHeader, Badge, Button } from "../components/ui";
 import { ErrorNote, Input, Loading, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fromInput, TAX_MODES } from "../lib/format";
+import { fromInput, useAsync } from "../lib/format";
+import { refOptions, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface FormState {
   legalName: string;
@@ -33,6 +35,10 @@ const empty: FormState = {
 
 export default function BusinessProfile() {
   const { profile, refresh, role } = useAuth();
+  const taxModes = useAsync(() => api.get<{ modes: { value: string; label: string }[] }>("/tax/modes"), []);
+  const taxModeMap = Object.fromEntries((taxModes.data?.modes ?? []).map((m) => [m.value, m.label]));
+  const reference = useReference();
+  const legalForms = refOptions(reference.data?.groups, "legal_forms");
   const [form, setForm] = useState<FormState>(empty);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,13 +100,14 @@ export default function BusinessProfile() {
       <PageHeader
         title="Biznes profili"
         subtitle="VÖEN, vergi rejimi və işçi sayı bütün hesablamaların əsasını təşkil edir."
-        actions={<Badge tone="blue">Vergi rejimi: {TAX_MODES[profile.tax_mode]}</Badge>}
+        actions={<Badge tone="blue">Vergi rejimi: {taxModeMap[profile.tax_mode] ?? profile.tax_mode}</Badge>}
       />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <Card>
           <form className="space-y-4" onSubmit={save}>
             {error && <ErrorNote message={error} />}
+            <ReferenceNotice error={reference.error} />
             {saved && <Notice tone="success">Profil yeniləndi.</Notice>}
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -119,18 +126,13 @@ export default function BusinessProfile() {
                 label="Hüquqi forma"
                 value={form.legalForm}
                 onChange={(v) => set("legalForm", v)}
-                options={[
-                  { value: "MMC", label: "MMC" },
-                  { value: "Fərdi sahibkar", label: "Fərdi sahibkar" },
-                  { value: "ASC", label: "ASC" },
-                  { value: "QSC", label: "QSC" },
-                ]}
+                options={legalForms}
               />
               <Select
                 label="Vergi rejimi"
                 value={form.taxMode}
                 onChange={(v) => set("taxMode", v)}
-                options={Object.entries(TAX_MODES).map(([value, label]) => ({ value, label }))}
+                options={(taxModes.data?.modes ?? []).map((m) => ({ value: m.value, label: m.label }))}
               />
             </div>
 

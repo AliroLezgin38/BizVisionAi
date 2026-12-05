@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
 import { azn, currentMonth, formatDate, formatMonth, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Obligation {
   id: string;
@@ -39,6 +42,12 @@ export default function TaxCalendar() {
 
   const calendar = useAsync(() => api.get<CalendarData>(`/tax/calendar?month=${month}`), [month]);
   const reserve = useAsync(() => api.get<{ reserve: Reserve }>("/tax/reserve"), []);
+  const taxModes = useAsync(() => api.get<{ modes: { value: string; label: string }[] }>("/tax/modes"), []);
+  const taxModeLabel = Object.fromEntries((taxModes.data?.modes ?? []).map((m) => [m.value, m.label]));
+  const reference = useReference();
+  const obligationStatuses = refOptions(reference.data?.groups, "obligation_statuses");
+  const obligationLabel = refLabels(obligationStatuses);
+  const obligationTone = refTones(obligationStatuses);
 
   async function toggle(row: Obligation) {
     setError(null);
@@ -75,6 +84,7 @@ export default function TaxCalendar() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       {calendar.loading ? (
         <Loading />
@@ -84,7 +94,7 @@ export default function TaxCalendar() {
             <StatCard label={`${formatMonth(data.month)} — ödəniləcək`} value={azn(data.summary.monthTotal)} note="cari ay statusu" />
             <StatCard label="Ödənilib" value={azn(data.summary.paidTotal)} note={`${data.summary.paidCount} ödəniş`} />
             <StatCard label="Gecikmiş" value={String(data.summary.overdue)} note="son tarixi keçmiş" tone="text-amber-700" />
-            <StatCard label="Vergi rejimi" value={data.taxMode === "vat" ? "ƏDV 18%" : data.taxMode === "simplified" ? "2%" : data.taxMode === "simplified_catering" ? "8%" : "20%"} note="cari profil" />
+            <StatCard label="Vergi rejimi" value={taxModeLabel[data.taxMode] ?? data.taxMode} note="cari profil" />
           </div>
 
           <Card>
@@ -102,7 +112,7 @@ export default function TaxCalendar() {
                       <td className="whitespace-nowrap">{formatDate(row.due_date)}</td>
                       <td className="whitespace-nowrap font-medium">{azn(row.amount_due)}</td>
                       <td>
-                        <Badge tone={row.status === "paid" ? "green" : "amber"}>{row.status === "paid" ? "Ödənilib" : "Gözləyir"}</Badge>
+                        <Badge tone={(obligationTone[row.status] as Tone) ?? "gray"}>{obligationLabel[row.status] ?? row.status}</Badge>
                       </td>
                       <td>
                         <button

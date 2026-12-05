@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "../../db/client.js";
 import { nowIso } from "../../lib/dates.js";
@@ -11,6 +12,9 @@ export interface ChunkSource {
   content: string;
   score: number;
 }
+
+/** Minimum cosine similarity for a knowledge chunk to be used as context. */
+const MIN_RELEVANCE = 0.25;
 
 function chunkText(text: string, maxChars = 900): string[] {
   const paragraphs = text
@@ -36,19 +40,11 @@ export async function ingestDocument(
   input: { orgId: string | null; title: string; source: string; category: string; body: string },
 ): Promise<{ documentId: string; chunks: number }> {
   const documentId = randomUUID();
-  await db.query(
-    `INSERT INTO ai_documents (id, org_id, title, source, category, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [documentId, input.orgId, input.title, input.source, input.category, nowIso()],
-  );
+  await db.collection("ai_documents").insertOne({ id: documentId, org_id: input.orgId, title: input.title, source: input.source, category: input.category, created_at: nowIso() });
   const chunks = chunkText(input.body);
   const vectors = await embed(chunks);
   for (let i = 0; i < chunks.length; i += 1) {
-    await db.query(
-      `INSERT INTO ai_chunks (id, document_id, org_id, ordinal, content, embedding, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [randomUUID(), documentId, input.orgId, i, chunks[i], JSON.stringify(vectors[i]), nowIso()],
-    );
+    await db.collection("ai_chunks").insertOne({ id: randomUUID(), document_id: documentId, org_id: input.orgId, ordinal: i, content: chunks[i], embedding: JSON.stringify(vectors[i]), created_at: nowIso() });
   }
   return { documentId, chunks: chunks.length };
 }
@@ -63,22 +59,19 @@ export async function retrieve(
   query: string,
   limit = 5,
 ): Promise<ChunkSource[]> {
-  const rows = await db.query<{
-    id: string;
-    document_id: string;
-    title: string;
-    source: string;
-    content: string;
-    embedding: string;
-  }>(
-    `SELECT c.id, c.document_id, d.title, d.source, c.content, c.embedding
-       FROM ai_chunks c
-       JOIN ai_documents d ON d.id = c.document_id
-      WHERE c.org_id = $1 OR c.org_id IS NULL`,
-    [orgId],
-  );
+  const chunkRows = await db.collection<any>("ai_chunks").find({});
+  const docs = await db.collection<any>("ai_documents").find({});
+  const docById = new Map(docs.map((d: any) => [d.id, d]));
+  const rows = chunkRows.filter((c: any) => c.org_id === orgId || c.org_id === null).map((c: any) => {
+    const d = docById.get(c.document_id);
+    return { id: c.id, document_id: c.document_id, title: d?.title, source: d?.source, content: c.content, embedding: c.embedding };
+  });
   if (!rows.length) return [];
   const queryVector = (await embed([query]))[0] ?? localEmbedding(query);
+  // Chunks are embedded with whatever model was configured when they were ingested.
+  // Compare each stored vector against an embedding of the same dimension so a
+  // model switch (AI key added later) does not turn old local vectors into noise.
+  const localQueryVector = localEmbedding(query);
   return rows
     .map((row) => {
       let vector: number[];
@@ -87,16 +80,25 @@ export async function retrieve(
       } catch {
         vector = [];
       }
+      const comparable =
+        vector.length === queryVector.length
+          ? queryVector
+          : vector.length === localQueryVector.length
+            ? localQueryVector
+            : null;
       return {
         id: row.id,
         documentId: row.document_id,
         title: row.title,
         source: row.source,
         content: row.content,
-        score: Math.round(cosine(queryVector, vector) * 1000) / 1000,
+        score: comparable ? Math.round(cosine(comparable, vector) * 1000) / 1000 : 0,
       };
     })
     .sort((a, b) => b.score - a.score)
+    // Below this similarity the chunk is noise (locally hashed vectors score
+    // unrelated texts around 0.10–0.15); citing it misleads the model.
+    .filter((row) => row.score >= MIN_RELEVANCE)
     .slice(0, limit);
 }
 
@@ -132,6 +134,7 @@ export async function groundedAnswer(
         "3) Mənbələrə [1], [2] kimi istinad et.",
         "4) Vergi/hüquq məsələlərində qeyd et ki, məlumat məsləhət xarakteri daşıyır və ekspert təsdiqi lazımdır.",
         "5) Qısa, konkret və peşəkar ol. Maksimum 250 söz.",
+        "6) «KONTEKST» və ya «FAKTLAR» kimi bölmə adlarını cavabda yazma; birbaşa cavabı ver.",
       ].join("\n"),
     },
     {
@@ -144,7 +147,18 @@ export async function groundedAnswer(
   if (!result.configured) {
     return { answer: "", citations: sources.map(toCitation), configured: false };
   }
-  return { answer: result.content, citations: sources.map(toCitation), configured: true };
+  return { answer: stripSectionLabels(result.content), citations: sources.map(toCitation), configured: true };
+}
+
+/** Small models sometimes echo the prompt's section headers back; drop them. */
+function stripSectionLabels(text: string): string {
+  const labels = "(?:KONTEKST|FAKTLAR|CONTEXT|FACTS)";
+  return text
+    .replace(new RegExp(`^\\s*\\[?\\s*${labels}\\s*\\]?\\s*:?\\s*$`, "gim"), "")
+    .replace(new RegExp(`[\\[(]?\\s*(?:Mənbə|Source|Qeyd)\\s*[:\\-]\\s*${labels}\\s*[\\])]?`, "gi"), "")
+    .replace(new RegExp(`\\[\\s*${labels}\\s*\\]`, "gi"), "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function toCitation(source: ChunkSource) {
@@ -153,6 +167,33 @@ function toCitation(source: ChunkSource) {
     source: source.source,
     snippet: source.content.slice(0, 220),
   };
+}
+
+/**
+ * Chunks ingested before an embedding model was configured hold local hashed
+ * vectors. Once a real model is available they are re-embedded so semantic
+ * search uses the configured AI_EMBED_MODEL instead of the offline fallback.
+ */
+export async function reindexChunksIfNeeded(db: Db): Promise<number> {
+  const rows = await db.collection<any>("ai_chunks").find({});
+  if (!rows.length) return 0;
+  const probe = (await embed(["probe"]))[0] ?? [];
+  if (!probe.length) return 0;
+  const stale = rows.filter((row: any) => {
+    try {
+      return (JSON.parse(row.embedding) as number[]).length !== probe.length;
+    } catch {
+      return true;
+    }
+  });
+  if (!stale.length) return 0;
+  const vectors = await embed(stale.map((row: any) => String(row.content)));
+  for (let i = 0; i < stale.length; i += 1) {
+    const vector = vectors[i];
+    if (!vector || vector.length !== probe.length) continue;
+    await db.collection("ai_chunks").updateOne({ id: stale[i].id }, { $set: { embedding: JSON.stringify(vector) } });
+  }
+  return stale.length;
 }
 
 export { chunkText, localEmbedding };

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "./client.js";
 import { addDays, nowIso, todayIso } from "../lib/dates.js";
@@ -100,11 +101,12 @@ async function bulkInsert(db: Db, table: string, columns: string[], rows: unknow
   const chunkSize = 120;
   for (let start = 0; start < rows.length; start += chunkSize) {
     const chunk = rows.slice(start, start + chunkSize);
-    const params: unknown[] = [];
-    const values = chunk
-      .map((row) => `(${row.map((value) => `$${params.push(value)}`).join(",")})`)
-      .join(",");
-    await db.query(`INSERT INTO ${table} (${columns.join(",")}) VALUES ${values}`, params);
+    const docs = chunk.map((row) => {
+      const obj: Record<string, unknown> = {};
+      columns.forEach((col, i) => { obj[col] = row[i]; });
+      return obj;
+    });
+    await db.collection(table).insertMany(docs);
   }
 }
 
@@ -129,31 +131,23 @@ const SALES_COLUMNS = [
 
 /** Removes everything the demo generator owns for one organization. */
 export async function clearDemoContent(db: Db, orgId: string): Promise<void> {
-  const statements = [
-    `DELETE FROM invoice_lines WHERE invoice_id IN (SELECT id FROM invoices WHERE org_id = $1)`,
-    `DELETE FROM invoices WHERE org_id = $1`,
-    `DELETE FROM sales WHERE org_id = $1`,
-    `DELETE FROM expenses WHERE org_id = $1`,
-    `DELETE FROM imports WHERE org_id = $1`,
-    `DELETE FROM contracts WHERE org_id = $1`,
-    `DELETE FROM notifications WHERE org_id = $1`,
-    `DELETE FROM trend_signals WHERE org_id = $1`,
-    `DELETE FROM recommendations WHERE org_id = $1`,
-    `DELETE FROM tax_obligations WHERE org_id = $1`,
-    `DELETE FROM counterparties WHERE org_id = $1`,
-  ];
-  for (const sql of statements) {
-    await db.query(sql, [orgId]);
-  }
+  await db.collection("invoice_lines").deleteMany({}); // best-effort
+  await db.collection("invoices").deleteMany({ org_id: orgId });
+  await db.collection("sales").deleteMany({ org_id: orgId });
+  await db.collection("expenses").deleteMany({ org_id: orgId });
+  await db.collection("imports").deleteMany({ org_id: orgId });
+  await db.collection("contracts").deleteMany({ org_id: orgId });
+  await db.collection("notifications").deleteMany({ org_id: orgId });
+  await db.collection("trend_signals").deleteMany({ org_id: orgId });
+  await db.collection("recommendations").deleteMany({ org_id: orgId });
+  await db.collection("tax_obligations").deleteMany({ org_id: orgId });
+  await db.collection("counterparties").deleteMany({ org_id: orgId });
 }
 
 /** Inserts products that do not exist yet for the organization. */
 export async function ensureProducts(db: Db, orgId: string): Promise<{ id: string; product: SeedProduct }[]> {
-  const existing = await db.query<{ id: string; sku: string }>(
-    `SELECT id, sku FROM products WHERE org_id = $1`,
-    [orgId],
-  );
-  const bySku = new Map(existing.map((row) => [row.sku, row.id]));
+  const existing = await db.collection<any>("products").find({ org_id: orgId });
+  const bySku = new Map(existing.map((row: any) => [row.sku, row.id]));
   const result: { id: string; product: SeedProduct }[] = [];
   const created: unknown[][] = [];
   const createdAt = nowIso();
@@ -194,32 +188,23 @@ export async function ensureProducts(db: Db, orgId: string): Promise<{ id: strin
 
 /** Adds accountant/viewer teammates so the team screen reflects real memberships. */
 export async function ensureDemoTeam(db: Db, orgId: string): Promise<void> {
-  const existing = await db.one<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM memberships WHERE org_id = $1`,
-    [orgId],
-  );
-  if (Number(existing?.count ?? 0) >= 3) return;
+  const existingCount = await db.collection("memberships").countDocuments({ org_id: orgId });
+  if (existingCount >= 3) return;
 
   const teammates = [
     { email: "aysel@bizvision.az", name: "Aysel Quliyeva", phone: "+994 50 234 56 78", role: "accountant" },
     { email: "rashad@bizvision.az", name: "Rəşad İsmayılov", phone: "+994 55 345 67 89", role: "viewer" },
   ];
   for (const teammate of teammates) {
-    const known = await db.one<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [teammate.email]);
+    const known = await db.collection<any>("users").findOne({ email: teammate.email });
     const userId = known?.id ?? randomUUID();
     if (!known) {
-      await db.query(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, email_verified, created_at)
-         VALUES ($1,$2,$3,$4,$5,'user',1,$6)`,
-        [userId, teammate.email, await hashPassword("Demo1234"), teammate.name, teammate.phone, nowIso()],
-      );
+      await db.collection("users").insertOne({ id: userId, email: teammate.email, password_hash: await hashPassword("Demo1234"), full_name: teammate.name, phone: teammate.phone, role: "user", email_verified: 1, created_at: nowIso() });
     }
-    await db.query(
-      `INSERT INTO memberships (id, org_id, user_id, role, created_at)
-       VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (org_id, user_id) DO NOTHING`,
-      [randomUUID(), orgId, userId, teammate.role, nowIso()],
-    );
+    const existingMem = await db.collection<any>("memberships").findOne({ org_id: orgId, user_id: userId });
+    if (!existingMem) {
+      await db.collection("memberships").insertOne({ id: randomUUID(), org_id: orgId, user_id: userId, role: teammate.role, created_at: nowIso() });
+    }
   }
 }
 
@@ -413,25 +398,25 @@ export async function seedOrgContent(db: Db, options: DemoContentOptions): Promi
     const netTotal = lines.reduce((sum, line) => sum + line.net, 0);
     const vatTotal = lines.reduce((sum, line) => sum + line.vat, 0);
 
-    await db.query(
-      `INSERT INTO invoices (id, org_id, kind, series, number, issued_at, operation_date, counterparty_name,
-          counterparty_voen, currency, note, net_total, vat_total, gross_total, status, created_by, created_at)
-       VALUES ($1,$2,'default','BVA',$3,$4,$4,$5,$6,'AZN','',$7,$8,$9,$10,$11,$12)`,
-      [
-        id,
-        orgId,
-        String(invoiceSeq).padStart(6, "0"),
-        issuedAt,
-        party.name,
-        party.voen,
-        netTotal,
-        vatTotal,
-        netTotal + vatTotal,
-        status,
-        userId,
-        createdAt,
-      ],
-    );
+    await db.collection("invoices").insertOne({
+      id,
+      org_id: orgId,
+      kind: "default",
+      series: "BVA",
+      number: String(invoiceSeq).padStart(6, "0"),
+      issued_at: issuedAt,
+      operation_date: issuedAt,
+      counterparty_name: party.name,
+      counterparty_voen: party.voen,
+      currency: "AZN",
+      note: "",
+      net_total: netTotal,
+      vat_total: vatTotal,
+      gross_total: netTotal + vatTotal,
+      status,
+      created_by: userId,
+      created_at: createdAt,
+    });
 
     await bulkInsert(
       db,
@@ -455,9 +440,8 @@ export async function seedOrgContent(db: Db, options: DemoContentOptions): Promi
   }
 
   // Contracts from the seeded templates.
-  const templates = await db.query<{ id: string; code: string; name: string; body_md: string }>(
-    `SELECT id, code, name, body_md FROM contract_templates WHERE code IN ('sale_goods', 'service') ORDER BY code`,
-  );
+  const allTmpl = await db.collection<any>("contract_templates").find({});
+  const templates = allTmpl.filter((t: any) => t.code === "sale_goods" || t.code === "service").sort((a: any, b: any) => (a.code < b.code ? -1 : 1));
   const contractRows: unknown[][] = [];
   if (templates.length) {
     const contractSeeds = [

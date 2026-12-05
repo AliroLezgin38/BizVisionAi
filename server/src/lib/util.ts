@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHmac } from "node:crypto";
 import type { Db } from "../db/client.js";
 
@@ -12,10 +13,7 @@ export async function fireWebhooks(
   event: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const hooks = await db.query<{ url: string; secret: string; events: string }>(
-    `SELECT url, secret, events FROM webhooks WHERE org_id = $1 AND active = 1`,
-    [orgId],
-  );
+  const hooks = (await db.collection<any>("webhooks").find({ org_id: orgId })).filter((h: any) => h.active === 1);
   await Promise.all(
     hooks.map(async (hook) => {
       let events: string[];

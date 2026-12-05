@@ -23,7 +23,22 @@ const RETRY_AFTER_MS = 30_000;
 
 export async function getMongo(): Promise<MongoDatabase | null> {
   if (!isMongoConfigured) return null;
-  if (client) return client.db(env.mongoDb);
+  if (client) {
+    try {
+      await client.db(env.mongoDb).command({ ping: 1 });
+      return client.db(env.mongoDb);
+    } catch {
+      // Connection dropped; reset and fall through to reconnect.
+      try {
+        await client.close();
+      } catch {
+        /* ignore */
+      }
+      client = null;
+      connecting = null;
+      lastError = null;
+    }
+  }
   // A failed attempt is cached briefly so an unreachable cluster never stalls requests.
   if (!connecting && lastError && Date.now() - lastAttemptAt < RETRY_AFTER_MS) return null;
   if (!connecting) {
@@ -140,8 +155,13 @@ export async function recentAuditEvents(orgId: string | null, limit = 20): Promi
 
 /** Closes the driver (used by tests and graceful shutdown). */
 export async function closeMongo(): Promise<void> {
-  if (!client) return;
+  if (!client) {
+    connecting = null;
+    lastError = null;
+    return;
+  }
   await client.close();
   client = null;
   connecting = null;
+  lastError = null;
 }

@@ -4,6 +4,8 @@ import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, TextArea } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refOptions, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Counterparty {
   id: string;
@@ -28,6 +30,8 @@ export default function Counterparties() {
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", voen: "", notes: "" });
+  const reference = useReference();
+  const counterpartyStatuses = refOptions(reference.data?.groups, "counterparty_statuses");
 
   const list = useAsync(() => api.get<{ counterparties: Counterparty[]; total: number }>("/counterparties?limit=100"), []);
 
@@ -78,6 +82,7 @@ export default function Counterparties() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {verify && (
         <Notice tone={verify.status === "active" ? "success" : verify.status === "risky" ? "warn" : "info"}>
           {verify.message}{" "}
@@ -107,10 +112,12 @@ export default function Counterparties() {
                       onChange={(event) => void setStatus(row, event.target.value)}
                       className="rounded-lg border border-line px-2 py-1 text-xs"
                     >
-                      <option value="active">Aktiv</option>
-                      <option value="risky">Riskli</option>
-                      <option value="inactive">Aktiv deyil</option>
-                      <option value="unknown">Bilinmir</option>
+                      {counterpartyStatuses.length === 0 && <option value="">Yüklənir…</option>}
+                      {counterpartyStatuses.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
                     </select>
                   </td>
                   <td className="whitespace-nowrap text-muted">{row.last_checked_at ? formatDate(row.last_checked_at.slice(0, 10)) : "—"}</td>

@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import { ArrowUpRight, Package, Search } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { azn, formatDate, formatMonth, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface InventoryRow {
   id: string;
@@ -96,14 +99,12 @@ interface ProductStats {
   asOf: string;
 }
 
-const STOCK_STATUS: Record<string, { label: string; tone: "green" | "amber" | "gray" }> = {
-  ok: { label: "Stokda", tone: "green" },
-  low: { label: "Azalır", tone: "amber" },
-  out: { label: "Bitib", tone: "gray" },
-};
-
 function ProductDetails({ productId, onClose }: { productId: string; onClose: () => void }) {
   const stats = useAsync(() => api.get<ProductStats>(`/products/${productId}/stats?months=12`), [productId]);
+  const reference = useReference();
+  const stockStatuses = refOptions(reference.data?.groups, "stock_statuses");
+  const stockLabel = refLabels(stockStatuses);
+  const stockTone = refTones(stockStatuses);
   const data = stats.data;
 
   return (
@@ -140,7 +141,7 @@ function ProductDetails({ productId, onClose }: { productId: string; onClose: ()
               <div className="text-xs text-muted">Stok</div>
               <div className="mt-1">
                 {data.stock.qty} {data.product.unit} · minimum {data.stock.min} ·{" "}
-                <Badge tone={STOCK_STATUS[data.stock.status].tone}>{STOCK_STATUS[data.stock.status].label}</Badge>
+                <Badge tone={(stockTone[data.stock.status] as Tone) ?? "gray"}>{stockLabel[data.stock.status] ?? data.stock.status}</Badge>
               </div>
               <div className="mt-1 text-xs text-muted">
                 Stok dəyəri (maya ilə): {azn(data.stock.value)} · Satış dəyəri: {azn(data.pricing.potentialStockValue)}
@@ -269,6 +270,12 @@ export default function Inventory() {
   const [status, setStatus] = useState("all");
   const [sort, setSort] = useState("revenue30");
   const [selected, setSelected] = useState<string | null>(null);
+  const reference = useReference();
+  const stockFilters = refOptions(reference.data?.groups, "inventory_filters");
+  const sortOptions = refOptions(reference.data?.groups, "inventory_sorts");
+  const stockStatuses = refOptions(reference.data?.groups, "stock_statuses");
+  const stockLabel = refLabels(stockStatuses);
+  const stockTone = refTones(stockStatuses);
 
   const rows = useMemo(() => {
     const all = inventory.data?.products ?? [];
@@ -309,6 +316,7 @@ export default function Inventory() {
       />
 
       {inventory.error && <ErrorNote message={inventory.error} />}
+      <ReferenceNotice error={reference.error} />
 
       {inventory.loading ? (
         <Loading />
@@ -358,12 +366,7 @@ export default function Inventory() {
                     label="Stok statusu"
                     value={status}
                     onChange={setStatus}
-                    options={[
-                      { value: "all", label: "Hamısı" },
-                      { value: "ok", label: "Stokda" },
-                      { value: "low", label: "Azalır" },
-                      { value: "out", label: "Bitib" },
-                    ]}
+                    options={stockFilters}
                   />
                 </div>
                 <div className="w-52">
@@ -371,14 +374,7 @@ export default function Inventory() {
                     label="Sıralama"
                     value={sort}
                     onChange={setSort}
-                    options={[
-                      { value: "revenue30", label: "30 günlük gəlir" },
-                      { value: "revenue", label: "Ümumi gəlir" },
-                      { value: "sold30", label: "30 günlük satış" },
-                      { value: "margin", label: "Marja" },
-                      { value: "stock", label: "Stok dəyəri" },
-                      { value: "name", label: "Ad (A–Z)" },
-                    ]}
+                    options={sortOptions}
                   />
                 </div>
               </div>
@@ -404,8 +400,8 @@ export default function Inventory() {
                           <span className="font-medium">
                             {row.stockQty} {row.unit}
                           </span>
-                          <Badge tone={STOCK_STATUS[row.stockStatus].tone}>
-                            {STOCK_STATUS[row.stockStatus].label}
+                          <Badge tone={(stockTone[row.stockStatus] as Tone) ?? "gray"}>
+                            {stockLabel[row.stockStatus] ?? row.stockStatus}
                           </Badge>
                         </div>
                         <div className="text-xs text-muted">min. {row.minStock}</div>

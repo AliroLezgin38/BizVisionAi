@@ -4,6 +4,9 @@ import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select, TextArea } from "../components/ui/State";
 import { api, download } from "../lib/api";
 import { azn, formatDate, fromInput, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import type { Tone } from "../components/ui";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Contract {
   id: string;
@@ -39,6 +42,11 @@ export default function Contracts() {
   const contracts = useAsync(() => api.get<{ contracts: Contract[]; total: number }>("/contracts?limit=50"), []);
   const templates = useAsync(() => api.get<{ templates: Template[] }>("/contracts/templates"), []);
   const counterparties = useAsync(() => api.get<{ counterparties: Counterparty[] }>("/counterparties?limit=100"), []);
+  const reference = useReference();
+  const contractStatuses = refOptions(reference.data?.groups, "contract_statuses");
+  const templateStatuses = refOptions(reference.data?.groups, "template_statuses");
+  const templateStatusLabel = refLabels(templateStatuses);
+  const templateStatusTone = refTones(templateStatuses);
 
   const [form, setForm] = useState({
     templateCode: "sale_goods",
@@ -93,6 +101,7 @@ export default function Contracts() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       <Card>
         <h2 className="text-xl font-semibold">Müqavilələrim</h2>
@@ -117,9 +126,12 @@ export default function Contracts() {
                       onChange={(event) => void changeStatus(row.id, event.target.value)}
                       className="rounded-lg border border-line px-2 py-1 text-xs"
                     >
-                      <option value="draft">Qaralama</option>
-                      <option value="pending">İmzaya hazır</option>
-                      <option value="signed">İmzalanıb</option>
+                      {contractStatuses.length === 0 && <option value="">Yüklənir…</option>}
+                      {contractStatuses.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
                     </select>
                   </td>
                   <td className="whitespace-nowrap text-muted">{formatDate(row.created_at.slice(0, 10))}</td>
@@ -158,8 +170,8 @@ export default function Contracts() {
             <div key={template.id} className="rounded-2xl border border-line p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="font-medium">{template.name}</div>
-                <Badge tone={template.status === "approved" ? "green" : "amber"}>
-                  {template.status === "approved" ? "Təsdiqlənib" : "Gözləyir"}
+                <Badge tone={(templateStatusTone[template.status] as Tone) ?? "gray"}>
+                  {templateStatusLabel[template.status] ?? template.status}
                 </Badge>
               </div>
               <div className="mt-2 text-xs text-muted">

@@ -1,7 +1,10 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
-import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const helmet = require("helmet") as (options?: Record<string, unknown>) => (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
+const rateLimit = require("express-rate-limit") as (options?: Record<string, unknown>) => (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
 import type { Db } from "./db/client.js";
 import { env } from "./env.js";
 import { HttpError, handler } from "./lib/http.js";
@@ -12,6 +15,7 @@ import { taxRoutes } from "./routes/tax.js";
 import { documentsRoutes } from "./routes/documents.js";
 import { aiRoutes } from "./routes/ai.js";
 import { commerceRoutes, handleEpointWebhook } from "./routes/commerce.js";
+import { referenceRoutes } from "./routes/reference.js";
 
 export function createApp(db: Db) {
   const app = express();
@@ -73,7 +77,13 @@ export function createApp(db: Db) {
     const path = req.originalUrl.split("?")[0] ?? "";
     // /auth/me and /auth/logout resolve the session but never reject an anonymous visitor.
     if (path === "/api/v1/auth/me" || path === "/api/v1/auth/logout") return attachAuth(req, res, next);
-    if (path.startsWith("/api/v1/auth/") || path === "/api/v1/health") return next();
+    if (
+      path.startsWith("/api/v1/auth/") ||
+      path === "/api/v1/health" ||
+      path === "/api/v1/tax/modes" ||
+      path === "/api/v1/reference"
+    )
+      return next();
     return requireAuth(req, res, next);
   });
 
@@ -85,6 +95,7 @@ export function createApp(db: Db) {
     documentsRoutes(db),
     aiRoutes(db),
     commerceRoutes(db),
+    referenceRoutes(db),
   );
 
   app.use((req, res) => {

@@ -1,13 +1,21 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { handler, parse, notFound, badRequest } from "../lib/http.js";
+import { handler, parse, notFound } from "../lib/http.js";
 import { requireOrg, requireRole, audit } from "../lib/auth.js";
-import { nowIso, todayIso, monthRange, yearOf, monthOf, addMonths, MONTHS_AZ } from "../lib/dates.js";
+import { nowIso, todayIso, MONTHS_AZ } from "../lib/dates.js";
 import { pct } from "../lib/money.js";
-import { getProfile, refreshObligations, monthlySeries, listSales } from "../lib/store.js";
+import { getProfile, refreshObligations, monthlySeries } from "../lib/store.js";
 import { DEFAULT_RULES, reservePlan } from "../modules/tax/engine.js";
+
+export const DEFAULT_TAX_MODES = [
+  { value: "vat", label: "ƏDV ödəyicisi" },
+  { value: "simplified", label: "Sadələşdirilmiş (2%)" },
+  { value: "simplified_catering", label: "Sadələşdirilmiş — iaşə (8%)" },
+  { value: "profit", label: "Mənfəət vergisi (20%)" },
+];
 
 export function taxRoutes(db: Db): Router {
   const router = Router();
@@ -25,25 +33,14 @@ export function taxRoutes(db: Db): Router {
 
       await refreshObligations(db, auth.orgId, profile, start);
 
-      const obligations = await db.query(
-        `SELECT * FROM tax_obligations
-          WHERE org_id = $1
-            AND ((period_start >= $2 AND period_start <= $3) OR (due_date >= $2 AND due_date <= $3))
-          ORDER BY due_date ASC`,
-        [auth.orgId, `${month}-01`, `${month}-31`],
-      );
-      const allPending = await db.query(
-        `SELECT * FROM tax_obligations WHERE org_id = $1 AND status <> 'paid' ORDER BY due_date ASC`,
-        [auth.orgId],
-      );
-      const summaryRow = await db.one<{ total: number | null }>(
-        `SELECT SUM(amount_due) AS total FROM tax_obligations WHERE org_id = $1 AND substr(due_date,1,7) = $2 AND status <> 'paid'`,
-        [auth.orgId, month],
-      );
-      const paidRow = await db.one<{ total: number | null; count: number }>(
-        `SELECT SUM(amount_due) AS total, COUNT(*) AS count FROM tax_obligations WHERE org_id = $1 AND substr(due_date,1,7) = $2 AND status = 'paid'`,
-        [auth.orgId, month],
-      );
+      const allObl = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
+      const obligations = allObl
+        .filter((o: any) => (o.period_start >= `${month}-01` && o.period_start <= `${month}-31`) || (o.due_date >= `${month}-01` && o.due_date <= `${month}-31`))
+        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
+      const allPending = allObl.filter((o: any) => o.status !== "paid").sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
+      const summaryRow = allObl.filter((o: any) => o.status !== "paid" && String(o.due_date).slice(0, 7) === month).reduce((a: number, o: any) => a + (o.amount_due ?? 0), 0);
+      const paidRows = allObl.filter((o: any) => o.status === "paid" && String(o.due_date).slice(0, 7) === month);
+      const paidTotal = paidRows.reduce((a: number, o: any) => a + (o.amount_due ?? 0), 0);
 
       res.json({
         month,
@@ -51,20 +48,15 @@ export function taxRoutes(db: Db): Router {
         obligations,
         upcoming: allPending.slice(0, 6),
         summary: {
-          monthTotal: Number(summaryRow?.total ?? 0),
-          paidTotal: Number(paidRow?.total ?? 0),
-          paidCount: Number(paidRow?.count ?? 0),
-          overdue: allPending.filter((row) => String((row as { due_date: string }).due_date) < todayIso()).length,
+          monthTotal: summaryRow,
+          paidTotal,
+          paidCount: paidRows.length,
+          overdue: allPending.filter((row: any) => String(row.due_date) < todayIso()).length,
         },
       });
     }),
   );
 
-  /**
-   * Month-by-month tax calculation for a whole year: turnover, output VAT,
-   * expenses and every obligation the engine produced, with its stored
-   * computation (rate, base, legal reference). All figures come from the DB.
-   */
   router.get(
     "/tax/months",
     handler(async (req, res) => {
@@ -79,65 +71,44 @@ export function taxRoutes(db: Db): Router {
       const yearStart = `${year}-01-01`;
       const yearEnd = `${year}-12-31`;
 
-      const yearsRows = await db.query<{ year: string }>(
-        `SELECT DISTINCT substr(occurred_on, 1, 4) AS year FROM sales WHERE org_id = $1 ORDER BY year DESC`,
-        [auth.orgId],
-      );
-      const availableYears = [...new Set([...yearsRows.map((row) => Number(row.year)), Number(today.slice(0, 4))])].sort(
-        (a, b) => b - a,
-      );
+      const salesAll = await db.collection<any>("sales").find({ org_id: auth.orgId });
+      const yearsSet = new Set(salesAll.filter((s: any) => s.status !== "cancelled").map((s: any) => String(s.occurred_on).slice(0, 4)));
+      const availableYears = [...new Set([...yearsSet, today.slice(0, 4)])].map(Number).sort((a, b) => b - a);
 
-      const salesRows = await db.query<{
-        month: string;
-        net: number;
-        vat: number;
-        cogs: number;
-        orders: number;
-      }>(
-        `SELECT substr(s.occurred_on, 1, 7) AS month,
-                SUM(s.amount) AS net,
-                SUM(s.vat_amount) AS vat,
-                SUM(s.qty * COALESCE(p.cost_price, 0)) AS cogs,
-                COUNT(*) AS orders
-           FROM sales s LEFT JOIN products p ON p.id = s.product_id
-          WHERE s.org_id = $1 AND s.status <> 'cancelled' AND s.occurred_on BETWEEN $2 AND $3
-          GROUP BY substr(s.occurred_on, 1, 7) ORDER BY month ASC`,
-        [auth.orgId, yearStart, yearEnd],
-      );
-      const expenseRows = await db.query<{ month: string; total: number }>(
-        `SELECT substr(occurred_on, 1, 7) AS month, SUM(amount) AS total
-           FROM expenses WHERE org_id = $1 AND occurred_on BETWEEN $2 AND $3
-          GROUP BY substr(occurred_on, 1, 7)`,
-        [auth.orgId, yearStart, yearEnd],
-      );
-      const salesByMonth = new Map(salesRows.map((row) => [row.month, row]));
-      const expenseByMonth = new Map(expenseRows.map((row) => [row.month, Number(row.total)]));
-
-      // Recompute (and persist) obligations for months that have already started.
-      for (let m = 1; m <= 12; m += 1) {
-        const key = `${year}-${String(m).padStart(2, "0")}`;
-        if (key > currentMonth) break;
-        await refreshObligations(db, auth.orgId, profile, `${key}-01`);
+      // sales by month
+      const salesByMonth = new Map<string, { month: string; net: number; vat: number; cogs: number; orders: number }>();
+      const products = await db.collection<any>("products").find({ org_id: auth.orgId });
+      const productMap = new Map(products.map((p: any) => [p.id, p]));
+      for (const s of salesAll) {
+        if (s.status === "cancelled") continue;
+        if (s.occurred_on < yearStart || s.occurred_on > yearEnd) continue;
+        const m = String(s.occurred_on).slice(0, 7);
+        const cur = salesByMonth.get(m) ?? { month: m, net: 0, vat: 0, cogs: 0, orders: 0 };
+        cur.net += s.amount ?? 0;
+        cur.vat += s.vat_amount ?? 0;
+        cur.cogs += (s.qty ?? 0) * (productMap.get(s.product_id)?.cost_price ?? 0);
+        cur.orders += 1;
+        salesByMonth.set(m, cur);
+      }
+      const expensesAll = await db.collection<any>("expenses").find({ org_id: auth.orgId });
+      const expenseByMonth = new Map<string, number>();
+      for (const e of expensesAll) {
+        if (e.occurred_on < yearStart || e.occurred_on > yearEnd) continue;
+        const m = String(e.occurred_on).slice(0, 7);
+        expenseByMonth.set(m, (expenseByMonth.get(m) ?? 0) + (e.amount ?? 0));
       }
 
-      const obligations = await db.query<{
-        id: string;
-        rule_code: string;
-        title: string;
-        period_label: string;
-        period_start: string;
-        due_date: string;
-        amount_due: number;
-        status: string;
-        computed: string | null;
-      }>(
-        `SELECT id, rule_code, title, period_label, period_start, due_date, amount_due, status, computed
-           FROM tax_obligations
-          WHERE org_id = $1 AND substr(period_start, 1, 4) = $2
-          ORDER BY due_date ASC`,
-        [auth.orgId, String(year)],
-      );
-      const obligationsByMonth = new Map<string, typeof obligations>();
+      // Only the current month can change since the last run; earlier months are already persisted.
+      const refreshMonth = year < Number(currentMonth.slice(0, 4))
+        ? `${year}-12-01`
+        : year > Number(currentMonth.slice(0, 4))
+          ? null
+          : `${currentMonth}-01`;
+      if (refreshMonth) await refreshObligations(db, auth.orgId, profile, refreshMonth);
+
+      const oblAll = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
+      const obligations = oblAll.filter((o: any) => String(o.period_start).slice(0, 4) === String(year));
+      const obligationsByMonth = new Map<string, any[]>();
       for (const row of obligations) {
         const key = row.period_start.slice(0, 7);
         const list = obligationsByMonth.get(key) ?? [];
@@ -152,14 +123,10 @@ export function taxRoutes(db: Db): Router {
         const vat = Number(sales?.vat ?? 0);
         const cogs = Number(sales?.cogs ?? 0);
         const expenses = expenseByMonth.get(month) ?? 0;
-        const rows = (obligationsByMonth.get(month) ?? []).map((row) => {
+        const rows = (obligationsByMonth.get(month) ?? []).map((row: any) => {
           let computed: Record<string, unknown> | null = null;
           if (row.computed) {
-            try {
-              computed = JSON.parse(row.computed) as Record<string, unknown>;
-            } catch {
-              computed = null;
-            }
+            try { computed = JSON.parse(row.computed) as Record<string, unknown>; } catch { computed = null; }
           }
           return {
             id: row.id,
@@ -173,8 +140,8 @@ export function taxRoutes(db: Db): Router {
             computed,
           };
         });
-        const taxTotal = rows.reduce((sum, row) => sum + row.amountDue, 0);
-        const paid = rows.filter((row) => row.status === "paid").reduce((sum, row) => sum + row.amountDue, 0);
+        const taxTotal = rows.reduce((sum: number, row: any) => sum + row.amountDue, 0);
+        const paid = rows.filter((row: any) => row.status === "paid").reduce((sum: number, row: any) => sum + row.amountDue, 0);
         const profit = net - cogs - expenses;
         return {
           month,
@@ -224,10 +191,8 @@ export function taxRoutes(db: Db): Router {
       const profile = await getProfile(db, auth.orgId);
       if (!profile) throw notFound("Biznes profili tapılmadı");
       const series = await monthlySeries(db, auth.orgId, 6);
-      const obligations = await db.query<{ due_date: string; amount_due: number }>(
-        `SELECT due_date, amount_due FROM tax_obligations WHERE org_id = $1 AND status <> 'paid'`,
-        [auth.orgId],
-      );
+      const oblAll = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
+      const obligations = oblAll.filter((o: any) => o.status !== "paid").map((o: any) => ({ due_date: o.due_date, amount_due: o.amount_due }));
       const plan = reservePlan(profile, series, obligations);
       res.json({ reserve: plan, taxMode: profile.tax_mode });
     }),
@@ -243,10 +208,9 @@ export function taxRoutes(db: Db): Router {
         ? String(req.body.month)
         : todayIso().slice(0, 7);
       await refreshObligations(db, auth.orgId, profile, `${month}-01`);
-      const rows = await db.query(
-        `SELECT * FROM tax_obligations WHERE org_id = $1 AND substr(due_date,1,7) = $2 ORDER BY due_date`,
-        [auth.orgId, month],
-      );
+      const rows = (await db.collection<any>("tax_obligations").find({ org_id: auth.orgId }))
+        .filter((o: any) => String(o.due_date).slice(0, 7) === month)
+        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
       res.json({ obligations: rows });
     }),
   );
@@ -256,16 +220,9 @@ export function taxRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(z.object({ status: z.enum(["pending", "paid"]) }), req.body);
-      const obligation = await db.one<{ id: string }>(
-        `SELECT id FROM tax_obligations WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const obligation = await db.collection<any>("tax_obligations").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!obligation) throw notFound("Öhdəlik tapılmadı");
-      await db.query(`UPDATE tax_obligations SET status = $1, paid_at = $2 WHERE id = $3`, [
-        body.status,
-        body.status === "paid" ? nowIso() : null,
-        obligation.id,
-      ]);
+      await db.collection("tax_obligations").updateOne({ id: obligation.id }, { $set: { status: body.status, paid_at: body.status === "paid" ? nowIso() : null } });
       await audit(db, req, "tax.obligation.status", "tax_obligation", obligation.id, body);
       res.json({ ok: true });
     }),
@@ -275,7 +232,8 @@ export function taxRoutes(db: Db): Router {
     "/tax/rules",
     handler(async (req, res) => {
       requireOrg(req);
-      const rows = await db.query(`SELECT * FROM tax_rules ORDER BY code ASC, version DESC`);
+      const rows = await db.collection<any>("tax_rules").find({});
+      rows.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : (b.version - a.version)));
       res.json({ rules: rows });
     }),
   );
@@ -299,32 +257,26 @@ export function taxRoutes(db: Db): Router {
         }),
         req.body,
       );
-      const last = await db.one<{ version: number | null }>(
-        `SELECT MAX(version) AS version FROM tax_rules WHERE code = $1`,
-        [body.code],
-      );
-      const version = Number(last?.version ?? 0) + 1;
+      const existing = await db.collection<any>("tax_rules").find({ code: body.code });
+      const maxVersion = existing.reduce((m: number, r: any) => Math.max(m, r.version ?? 0), 0);
+      const version = maxVersion + 1;
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO tax_rules (id, code, name, tax_mode, period, rate, due_day, due_month, legal_ref,
-            source_note, version, status, effective_from, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,$13)`,
-        [
-          id,
-          body.code,
-          body.name,
-          body.taxMode,
-          body.period,
-          body.rate,
-          body.dueDay,
-          body.dueMonth ?? null,
-          body.legalRef,
-          body.sourceNote,
-          version,
-          todayIso(),
-          body.notes,
-        ],
-      );
+      await db.collection("tax_rules").insertOne({
+        id,
+        code: body.code,
+        name: body.name,
+        tax_mode: body.taxMode,
+        period: body.period,
+        rate: body.rate,
+        due_day: body.dueDay,
+        due_month: body.dueMonth ?? null,
+        legal_ref: body.legalRef,
+        source_note: body.sourceNote,
+        version,
+        status: "pending",
+        effective_from: todayIso(),
+        notes: body.notes,
+      });
       res.status(201).json({ id, version, status: "pending" });
     }),
   );
@@ -333,15 +285,20 @@ export function taxRoutes(db: Db): Router {
     "/tax/rules/:id/approve",
     handler(async (req, res) => {
       const auth = requireRole(req, "admin");
-      const rule = await db.one<{ id: string }>(`SELECT id FROM tax_rules WHERE id = $1`, [req.params.id]);
+      const rule = await db.collection<any>("tax_rules").findOne({ id: req.params.id });
       if (!rule) throw notFound("Qayda tapılmadı");
-      await db.query(`UPDATE tax_rules SET status = 'approved', approved_by = $1, approved_at = $2 WHERE id = $3`, [
-        auth.userId,
-        nowIso(),
-        rule.id,
-      ]);
+      await db.collection("tax_rules").updateOne({ id: rule.id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
       await audit(db, req, "tax.rule.approve", "tax_rule", rule.id);
       res.json({ ok: true });
+    }),
+  );
+
+  router.get(
+    "/tax/modes",
+    handler(async (_req, res) => {
+      const rows = await db.collection<any>("tax_modes").find({});
+      rows.sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.value < b.value ? -1 : 1));
+      res.json({ modes: rows.map((r: any) => ({ value: r.value, label: r.label })) });
     }),
   );
 
@@ -349,10 +306,10 @@ export function taxRoutes(db: Db): Router {
     "/tax/upcoming",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const rows = await db.query(
-        `SELECT * FROM tax_obligations WHERE org_id = $1 AND status <> 'paid' ORDER BY due_date ASC LIMIT 12`,
-        [auth.orgId],
-      );
+      const rows = (await db.collection<any>("tax_obligations").find({ org_id: auth.orgId }))
+        .filter((o: any) => o.status !== "paid")
+        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1))
+        .slice(0, 12);
       res.json({ upcoming: rows });
     }),
   );
@@ -360,31 +317,34 @@ export function taxRoutes(db: Db): Router {
   return router;
 }
 
-/** Seed the approved baseline rules (idempotent). */
 export async function seedTaxRules(db: Db): Promise<void> {
   for (const rule of DEFAULT_RULES) {
-    const existing = await db.one(`SELECT id FROM tax_rules WHERE code = $1 AND version = 1`, [rule.code]);
+    const existing = await db.collection<any>("tax_rules").findOne({ code: rule.code, version: 1 });
     if (existing) continue;
-    await db.query(
-      `INSERT INTO tax_rules (id, code, name, tax_mode, period, rate, due_day, due_month, legal_ref,
-          source_note, version, status, effective_from, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,'approved',$11,$12)`,
-      [
-        randomUUID(),
-        rule.code,
-        rule.name,
-        rule.taxMode,
-        rule.period,
-        rule.rate,
-        rule.dueDay,
-        rule.dueMonth,
-        rule.legalRef,
-        rule.sourceNote,
-        "2026-01-01",
-        rule.notes,
-      ],
-    );
+    await db.collection("tax_rules").insertOne({
+      id: randomUUID(),
+      code: rule.code,
+      name: rule.name,
+      tax_mode: rule.taxMode,
+      period: rule.period,
+      rate: rule.rate,
+      due_day: rule.dueDay,
+      due_month: rule.dueMonth,
+      legal_ref: rule.legalRef,
+      source_note: rule.sourceNote,
+      version: 1,
+      status: "approved",
+      effective_from: "2026-01-01",
+      notes: rule.notes,
+    });
   }
 }
 
-export { monthRange, yearOf, monthOf, addMonths, listSales, badRequest };
+export async function seedTaxModes(db: Db): Promise<void> {
+  const count = await db.collection("tax_modes").countDocuments({});
+  if (count > 0) return;
+  for (let i = 0; i < DEFAULT_TAX_MODES.length; i += 1) {
+    const mode = DEFAULT_TAX_MODES[i];
+    await db.collection("tax_modes").insertOne({ value: mode.value, label: mode.label, sort_order: i });
+  }
+}

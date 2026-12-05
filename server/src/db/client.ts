@@ -1,53 +1,84 @@
-import { mkdirSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import pg from "pg";
-import { env } from "../env.js";
+import { getMongo } from "../lib/mongo.js";
 
 export type Param = unknown;
 
+/**
+ * Lightweight Mongo-backed data access. Collections are lazily created.
+ * The `Db` interface keeps a small SQL-like surface for compatibility with
+ * existing callers that only need collection-level access via `collection()`.
+ */
 export interface Db {
-  readonly kind: "pglite" | "pg";
-  query<T = Record<string, unknown>>(sql: string, params?: Param[]): Promise<T[]>;
-  one<T = Record<string, unknown>>(sql: string, params?: Param[]): Promise<T | null>;
+  readonly kind: "mongo";
+  collection<T = Record<string, unknown>>(name: string): MongoCollection<T>;
   close(): Promise<void>;
 }
 
-/**
- * All timestamps are stored as ISO-8601 TEXT and all money as INTEGER qəpik,
- * so the embedded PGlite driver and a real PostgreSQL behave identically.
- */
-function wrapPglite(db: PGlite): Db {
-  return {
-    kind: "pglite",
-    async query<T>(sql: string, params: Param[] = []) {
-      const res = await db.query<T>(sql, params);
-      return res.rows;
-    },
-    async one<T>(sql: string, params: Param[] = []) {
-      const res = await db.query<T>(sql, params);
-      return res.rows[0] ?? null;
-    },
-    async close() {
-      await db.close();
-    },
-  };
+export interface MongoCollection<T> {
+  find(filter?: Record<string, unknown>, options?: { sort?: Record<string, 1 | -1>; limit?: number; skip?: number }): Promise<T[]>;
+  findOne(filter: Record<string, unknown>): Promise<T | null>;
+  insertOne(doc: T): Promise<{ insertedId: string }>;
+  insertMany(docs: T[]): Promise<void>;
+  updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, options?: { upsert?: boolean }): Promise<void>;
+  updateMany(filter: Record<string, unknown>, update: Record<string, unknown>): Promise<void>;
+  deleteOne(filter: Record<string, unknown>): Promise<void>;
+  deleteMany(filter: Record<string, unknown>): Promise<void>;
+  countDocuments(filter?: Record<string, unknown>): Promise<number>;
+  aggregate(pipeline: Record<string, unknown>[]): Promise<Record<string, unknown>[]>;
 }
 
-function wrapPg(pool: pg.Pool): Db {
-  return {
-    kind: "pg",
-    async query<T>(sql: string, params: Param[] = []) {
-      const res = await pool.query(sql, params);
-      return res.rows as T[];
-    },
-    async one<T>(sql: string, params: Param[] = []) {
-      const res = await pool.query(sql, params);
-      return (res.rows[0] as T) ?? null;
-    },
-    async close() {
-      await pool.end();
-    },
-  };
+class MongoCollectionImpl<T> implements MongoCollection<T> {
+  constructor(private name: string) {}
+  private async col() {
+    const db = await getMongo();
+    if (!db) throw new Error("MongoDB not connected");
+    return db.collection(this.name);
+  }
+  async find(filter = {}, options: { sort?: Record<string, 1 | -1>; limit?: number; skip?: number } = {}) {
+    const col = await this.col();
+    let cursor = col.find(filter);
+    if (options.sort) cursor = cursor.sort(options.sort);
+    if (options.skip) cursor = cursor.skip(options.skip);
+    if (options.limit) cursor = cursor.limit(options.limit);
+    return (await cursor.toArray()) as T[];
+  }
+  async findOne(filter: Record<string, unknown>) {
+    const col = await this.col();
+    return (await col.findOne(filter)) as T | null;
+  }
+  async insertOne(doc: T) {
+    const col = await this.col();
+    const r = await col.insertOne(doc as Record<string, unknown>);
+    return { insertedId: String(r.insertedId) };
+  }
+  async insertMany(docs: T[]) {
+    if (!docs.length) return;
+    const col = await this.col();
+    await col.insertMany(docs as Record<string, unknown>[]);
+  }
+  async updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, options?: { upsert?: boolean }) {
+    const col = await this.col();
+    await col.updateOne(filter, update, options);
+  }
+  async updateMany(filter: Record<string, unknown>, update: Record<string, unknown>) {
+    const col = await this.col();
+    await col.updateMany(filter, update);
+  }
+  async deleteOne(filter: Record<string, unknown>) {
+    const col = await this.col();
+    await col.deleteOne(filter);
+  }
+  async deleteMany(filter: Record<string, unknown>) {
+    const col = await this.col();
+    await col.deleteMany(filter);
+  }
+  async countDocuments(filter: Record<string, unknown> = {}) {
+    const col = await this.col();
+    return col.countDocuments(filter);
+  }
+  async aggregate(pipeline: Record<string, unknown>[]) {
+    const col = await this.col();
+    return (await col.aggregate(pipeline).toArray()) as Record<string, unknown>[];
+  }
 }
 
 let dbPromise: Promise<Db> | null = null;
@@ -55,21 +86,19 @@ let dbPromise: Promise<Db> | null = null;
 export async function getDb(): Promise<Db> {
   if (!dbPromise) {
     dbPromise = (async () => {
-      if (env.databaseUrl) {
-        const pool = new pg.Pool({
-          connectionString: env.databaseUrl,
-          ssl: env.databaseUrl.includes("sslmode=disable") ? false : { rejectUnauthorized: false },
-          max: 10,
-        });
-        await pool.query("SELECT 1");
-        return wrapPg(pool);
-      }
-      const dataDir = new URL("../../data/pglite", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-      mkdirSync(dataDir, { recursive: true });
-      const pglite = new PGlite(dataDir);
-      await pglite.waitReady;
-      return wrapPglite(pglite);
+      const mongo = await getMongo();
+      if (!mongo) throw new Error("MongoDB is required but not connected");
+      return {
+        kind: "mongo" as const,
+        collection<T = Record<string, unknown>>(name: string) {
+          return new MongoCollectionImpl<T>(name);
+        },
+        async close() {},
+      };
     })();
   }
   return dbPromise;
 }
+
+// Re-export for compatibility
+export { env } from "../env.js";

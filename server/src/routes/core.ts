@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from "express";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
@@ -40,54 +41,50 @@ export function coreRoutes(db: Db): Router {
     handler(async (req, res) => {
       const body = parse(registerSchema, req.body);
       const email = body.email.toLowerCase().trim();
-      const existing = await db.one(`SELECT id FROM users WHERE email = $1`, [email]);
+      const existing = await db.collection("users").findOne({ email });
       if (existing) throw conflict("Bu e-poçt ilə hesab artıq mövcuddur");
 
       const userId = randomUUID();
       const orgId = randomUUID();
       const passwordHash = await hashPassword(body.password);
-      await db.query(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, created_at)
-         VALUES ($1,$2,$3,$4,$5,'user',$6)`,
-        [userId, email, passwordHash, body.fullName, body.phone ?? "", nowIso()],
-      );
-      await db.query(`INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1,$2,$3,$4)`, [
-        orgId,
-        body.companyName,
-        userId,
-        nowIso(),
-      ]);
-      await db.query(
-        `INSERT INTO memberships (id, org_id, user_id, role, created_at) VALUES ($1,$2,$3,'owner',$4)`,
-        [randomUUID(), orgId, userId, nowIso()],
-      );
-      await db.query(
-        `INSERT INTO business_profiles
-          (org_id, legal_name, voen, legal_form, tax_mode, sector, address, email, phone, currency, is_vat_payer, employees_count, monthly_payroll, updated_at)
-         VALUES ($1,$2,$3,'MMC',$4,$5,'',$6,$7,'AZN',$8,0,0,$9)`,
-        [
-          orgId,
-          body.companyName,
-          body.voen,
-          body.taxMode,
-          body.sector ?? "",
-          email,
-          body.phone ?? "",
-          body.taxMode === "vat" ? 1 : 0,
-          nowIso(),
-        ],
-      );
+      await db.collection("users").insertOne({
+        id: userId,
+        email,
+        password_hash: passwordHash,
+        full_name: body.fullName,
+        phone: body.phone ?? "",
+        role: "user",
+        created_at: nowIso(),
+      });
+      await db.collection("organizations").insertOne({ id: orgId, name: body.companyName, created_by: userId, created_at: nowIso() });
+      await db.collection("memberships").insertOne({ id: randomUUID(), org_id: orgId, user_id: userId, role: "owner", created_at: nowIso() });
+      await db.collection("business_profiles").insertOne({
+        org_id: orgId,
+        legal_name: body.companyName,
+        voen: body.voen,
+        legal_form: "MMC",
+        tax_mode: body.taxMode,
+        sector: body.sector ?? "",
+        address: "",
+        email,
+        phone: body.phone ?? "",
+        currency: "AZN",
+        is_vat_payer: body.taxMode === "vat" ? 1 : 0,
+        employees_count: 0,
+        monthly_payroll: 0,
+        updated_at: nowIso(),
+      });
       await ensureSubscription(db, orgId);
-      await db.query(
-        `INSERT INTO consents (id, org_id, user_id, kind, granted, version, created_at)
-         VALUES ($1,$2,$3,'personal_data',1,'1.0',$4)`,
-        [randomUUID(), orgId, userId, nowIso()],
-      );
-      await db.query(
-        `INSERT INTO notifications (id, org_id, user_id, kind, title, body, created_at)
-         VALUES ($1,$2,$3,'info','Xoş gəlmisiniz','Biznes profilinizi tamamlayın və satış məlumatlarını idxal edin.',$4)`,
-        [randomUUID(), orgId, userId, nowIso()],
-      );
+      await db.collection("consents").insertOne({ id: randomUUID(), org_id: orgId, user_id: userId, kind: "personal_data", granted: 1, version: "1.0", created_at: nowIso() });
+      await db.collection("notifications").insertOne({
+        id: randomUUID(),
+        org_id: orgId,
+        user_id: userId,
+        kind: "info",
+        title: "Xoş gəlmisiniz",
+        body: "Biznes profilinizi tamamlayın və satış məlumatlarını idxal edin.",
+        created_at: nowIso(),
+      });
 
       const session = await createSession(db, userId, req.header("user-agent"));
       setSessionCookie(res, session.token, session.expiresAt);
@@ -102,10 +99,7 @@ export function coreRoutes(db: Db): Router {
         z.object({ email: z.string().email(), password: z.string().min(1) }),
         req.body,
       );
-      const user = await db.one<{ id: string; email: string; password_hash: string; full_name: string }>(
-        `SELECT id, email, password_hash, full_name FROM users WHERE email = $1`,
-        [body.email.toLowerCase().trim()],
-      );
+      const user = await db.collection<{ id: string; email: string; password_hash: string; full_name: string }>("users").findOne({ email: body.email.toLowerCase().trim() });
       if (!user || !(await verifyPassword(body.password, user.password_hash))) {
         throw unauthorized("E-poçt və ya şifrə yanlışdır");
       }
@@ -128,34 +122,19 @@ export function coreRoutes(db: Db): Router {
   router.get(
     "/auth/me",
     handler(async (req, res) => {
-      // Anonymous visitors get an empty 200 so the client can render the login screen quietly.
       if (!req.auth) {
         res.json({ user: null, org: null, profile: null, role: null, subscription: null });
         return;
       }
       const org = req.auth.orgId
-        ? await db.one<{ id: string; name: string }>(`SELECT id, name FROM organizations WHERE id = $1`, [
-            req.auth.orgId,
-          ])
+        ? await db.collection<{ id: string; name: string }>("organizations").findOne({ id: req.auth.orgId })
         : null;
       const profile = req.auth.orgId ? await getProfile(db, req.auth.orgId) : null;
       const subscription = req.auth.orgId
-        ? await db.one<{ plan: string; status: string }>(
-            `SELECT plan, status FROM subscriptions WHERE org_id = $1`,
-            [req.auth.orgId],
-          )
+        ? await db.collection<{ plan: string; status: string }>("subscriptions").findOne({ org_id: req.auth.orgId })
         : null;
-      const user = await db.one<{ id: string; email: string; full_name: string; phone: string; role: string }>(
-        `SELECT id, email, full_name, phone, role FROM users WHERE id = $1`,
-        [req.auth.userId],
-      );
-      res.json({
-        user,
-        org,
-        profile,
-        role: req.auth.role,
-        subscription,
-      });
+      const user = await db.collection<{ id: string; email: string; full_name: string; phone: string; role: string }>("users").findOne({ id: req.auth.userId });
+      res.json({ user, org, profile, role: req.auth.role, subscription });
     }),
   );
 
@@ -179,27 +158,24 @@ export function coreRoutes(db: Db): Router {
         }),
         req.body,
       );
-      await db.query(
-        `UPDATE business_profiles SET legal_name=$1, voen=$2, legal_form=$3, tax_mode=$4, sector=$5,
-            address=$6, email=$7, phone=$8, is_vat_payer=$9, employees_count=$10, monthly_payroll=$11, updated_at=$12
-          WHERE org_id=$13`,
-        [
-          body.legalName,
-          body.voen,
-          body.legalForm,
-          body.taxMode,
-          body.sector,
-          body.address,
-          body.email,
-          body.phone,
-          body.taxMode === "vat" ? 1 : 0,
-          body.employeesCount,
-          Math.round(body.monthlyPayroll * 100),
-          nowIso(),
-          auth.orgId,
-        ],
+      await db.collection("business_profiles").updateOne(
+        { org_id: auth.orgId },
+        { $set: {
+          legal_name: body.legalName,
+          voen: body.voen,
+          legal_form: body.legalForm,
+          tax_mode: body.taxMode,
+          sector: body.sector,
+          address: body.address,
+          email: body.email,
+          phone: body.phone,
+          is_vat_payer: body.taxMode === "vat" ? 1 : 0,
+          employees_count: body.employeesCount,
+          monthly_payroll: Math.round(body.monthlyPayroll * 100),
+          updated_at: nowIso(),
+        } },
       );
-      await db.query(`UPDATE organizations SET name = $1 WHERE id = $2`, [body.legalName, auth.orgId]);
+      await db.collection("organizations").updateOne({ id: auth.orgId }, { $set: { name: body.legalName } });
       await audit(db, req, "profile.update", "business_profile", auth.orgId);
       res.json({ ok: true });
     }),
@@ -209,13 +185,14 @@ export function coreRoutes(db: Db): Router {
     "/team",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const rows = await db.query(
-        `SELECT m.id, m.role, m.created_at, u.id AS user_id, u.email, u.full_name
-           FROM memberships m JOIN users u ON u.id = m.user_id
-          WHERE m.org_id = $1 ORDER BY m.created_at ASC`,
-        [auth.orgId],
-      );
-      res.json({ members: rows });
+      const memberships = await db.collection<any>("memberships").find({ org_id: auth.orgId });
+      memberships.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+      const members = [];
+      for (const m of memberships) {
+        const u = await db.collection<any>("users").findOne({ id: m.user_id });
+        members.push({ id: m.id, role: m.role, created_at: m.created_at, user_id: m.user_id, email: u?.email, full_name: u?.full_name });
+      }
+      res.json({ members });
     }),
   );
 
@@ -233,25 +210,15 @@ export function coreRoutes(db: Db): Router {
         req.body,
       );
       const email = body.email.toLowerCase().trim();
-      let user = await db.one<{ id: string }>(`SELECT id FROM users WHERE email = $1`, [email]);
+      let user = await db.collection<{ id: string }>("users").findOne({ email });
       if (!user) {
         const id = randomUUID();
-        await db.query(
-          `INSERT INTO users (id, email, password_hash, full_name, phone, role, created_at)
-           VALUES ($1,$2,$3,$4,'','user',$5)`,
-          [id, email, await hashPassword(body.password), body.fullName, nowIso()],
-        );
+        await db.collection("users").insertOne({ id, email, password_hash: await hashPassword(body.password), full_name: body.fullName, phone: "", role: "user", created_at: nowIso() });
         user = { id };
       }
-      const existing = await db.one(`SELECT id FROM memberships WHERE org_id = $1 AND user_id = $2`, [
-        auth.orgId,
-        user.id,
-      ]);
+      const existing = await db.collection("memberships").findOne({ org_id: auth.orgId, user_id: user.id });
       if (existing) throw conflict("Bu istifadəçi artıq komandadadır");
-      await db.query(
-        `INSERT INTO memberships (id, org_id, user_id, role, created_at) VALUES ($1,$2,$3,$4,$5)`,
-        [randomUUID(), auth.orgId, user.id, body.role, nowIso()],
-      );
+      await db.collection("memberships").insertOne({ id: randomUUID(), org_id: auth.orgId, user_id: user.id, role: body.role, created_at: nowIso() });
       await audit(db, req, "team.invite", "membership", user.id, { role: body.role });
       res.status(201).json({ ok: true });
     }),
@@ -262,15 +229,12 @@ export function coreRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "owner");
       const body = parse(z.object({ role: z.enum(["owner", "accountant", "viewer"]) }), req.body);
-      const member = await db.one<{ id: string; user_id: string }>(
-        `SELECT id, user_id FROM memberships WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const member = await db.collection<any>("memberships").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!member) throw notFound("Komanda üzvü tapılmadı");
       if (member.user_id === auth.userId && body.role !== "owner") {
         throw forbidden("Öz sahib rolunuzu dəyişə bilməzsiniz");
       }
-      await db.query(`UPDATE memberships SET role = $1 WHERE id = $2`, [body.role, member.id]);
+      await db.collection("memberships").updateOne({ id: member.id }, { $set: { role: body.role } });
       res.json({ ok: true });
     }),
   );
@@ -279,13 +243,10 @@ export function coreRoutes(db: Db): Router {
     "/team/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "owner");
-      const member = await db.one<{ id: string; user_id: string }>(
-        `SELECT id, user_id FROM memberships WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const member = await db.collection<any>("memberships").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!member) throw notFound("Komanda üzvü tapılmadı");
       if (member.user_id === auth.userId) throw badRequest("Özünüzü komandadan çıxara bilməzsiniz");
-      await db.query(`DELETE FROM memberships WHERE id = $1`, [member.id]);
+      await db.collection("memberships").deleteOne({ id: member.id });
       res.json({ ok: true });
     }),
   );
@@ -294,11 +255,9 @@ export function coreRoutes(db: Db): Router {
     "/notifications",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const rows = await db.query(
-        `SELECT * FROM notifications WHERE org_id = $1 ORDER BY created_at DESC LIMIT 50`,
-        [auth.orgId],
-      );
-      res.json({ notifications: rows });
+      const rows = await db.collection<any>("notifications").find({ org_id: auth.orgId });
+      rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      res.json({ notifications: rows.slice(0, 50) });
     }),
   );
 
@@ -306,11 +265,7 @@ export function coreRoutes(db: Db): Router {
     "/notifications/:id",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      await db.query(`UPDATE notifications SET read_at = $1 WHERE id = $2 AND org_id = $3`, [
-        nowIso(),
-        req.params.id,
-        auth.orgId,
-      ]);
+      await db.collection("notifications").updateOne({ id: req.params.id, org_id: auth.orgId }, { $set: { read_at: nowIso() } });
       res.json({ ok: true });
     }),
   );
@@ -319,10 +274,7 @@ export function coreRoutes(db: Db): Router {
     "/notifications/read-all",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      await db.query(`UPDATE notifications SET read_at = $1 WHERE org_id = $2 AND read_at IS NULL`, [
-        nowIso(),
-        auth.orgId,
-      ]);
+      await db.collection("notifications").updateMany({ org_id: auth.orgId, read_at: null }, { $set: { read_at: nowIso() } });
       res.json({ ok: true });
     }),
   );
@@ -332,10 +284,7 @@ export function coreRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const body = parse(z.object({ page: z.string().max(120), message: z.string().min(2).max(2000) }), req.body);
-      await db.query(
-        `INSERT INTO feedback (id, org_id, user_id, page, message, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-        [randomUUID(), auth.orgId, auth.userId, body.page, body.message, nowIso()],
-      );
+      await db.collection("feedback").insertOne({ id: randomUUID(), org_id: auth.orgId, user_id: auth.userId, page: body.page, message: body.message, created_at: nowIso() });
       res.status(201).json({ ok: true });
     }),
   );
@@ -344,11 +293,9 @@ export function coreRoutes(db: Db): Router {
     "/compliance/audit",
     handler(async (req, res) => {
       const auth = requireRole(req, "owner");
-      const rows = await db.query(
-        `SELECT * FROM audit_log WHERE org_id = $1 ORDER BY created_at DESC LIMIT 100`,
-        [auth.orgId],
-      );
-      res.json({ entries: rows });
+      const rows = await db.collection<any>("audit_log").find({ org_id: auth.orgId });
+      rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      res.json({ entries: rows.slice(0, 100) });
     }),
   );
 
@@ -360,14 +307,14 @@ export function coreRoutes(db: Db): Router {
       const [profile, products, sales, expenses, invoices, contracts, counterparties, obligations, signals] =
         await Promise.all([
           getProfile(db, orgId),
-          db.query(`SELECT * FROM products WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM sales WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM expenses WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM invoices WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM contracts WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM counterparties WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM tax_obligations WHERE org_id = $1`, [orgId]),
-          db.query(`SELECT * FROM trend_signals WHERE org_id = $1`, [orgId]),
+          db.collection("products").find({ org_id: orgId }),
+          db.collection("sales").find({ org_id: orgId }),
+          db.collection("expenses").find({ org_id: orgId }),
+          db.collection("invoices").find({ org_id: orgId }),
+          db.collection("contracts").find({ org_id: orgId }),
+          db.collection("counterparties").find({ org_id: orgId }),
+          db.collection("tax_obligations").find({ org_id: orgId }),
+          db.collection("trend_signals").find({ org_id: orgId }),
         ]);
       await audit(db, req, "data.export", "organization", orgId);
       res.setHeader("content-disposition", `attachment; filename="bizvision-export-${todayIso()}.json"`);
@@ -393,8 +340,8 @@ export function coreRoutes(db: Db): Router {
       const auth = requireRole(req, "owner");
       const body = parse(z.object({ confirmation: z.literal("SİL") }), req.body);
       await audit(db, req, "account.delete", "organization", auth.orgId);
-      await db.query(`DELETE FROM organizations WHERE id = $1`, [auth.orgId]);
-      await db.query(`DELETE FROM users WHERE id = $1`, [auth.userId]);
+      await db.collection("organizations").deleteMany({ id: auth.orgId });
+      await db.collection("users").deleteMany({ id: auth.userId });
       clearSessionCookie(res);
       res.json({ ok: true, deleted: body.confirmation });
     }),
@@ -408,17 +355,11 @@ export function coreRoutes(db: Db): Router {
       if (!profile) throw notFound("Biznes profili tapılmadı");
       const today = todayIso();
       const { start, end } = monthRange(Number(today.slice(0, 4)), Number(today.slice(5, 7)));
-      const [obligations, recent] = await Promise.all([
-        db.query(
-          `SELECT * FROM tax_obligations WHERE org_id = $1 AND status <> 'paid' ORDER BY due_date ASC LIMIT 3`,
-          [auth.orgId],
-        ),
-        db.query(
-          `SELECT id, occurred_on, customer_name, product_name, amount, status, channel
-             FROM sales WHERE org_id = $1 ORDER BY occurred_on DESC, created_at DESC LIMIT 5`,
-          [auth.orgId],
-        ),
-      ]);
+      const obligationsRaw = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
+      const obligations = obligationsRaw.filter((o: any) => o.status !== "paid").sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1)).slice(0, 3);
+      const salesRaw = await db.collection<any>("sales").find({ org_id: auth.orgId });
+      salesRaw.sort((a: any, b: any) => (a.occurred_on < b.occurred_on ? 1 : a.occurred_on > b.occurred_on ? -1 : (a.created_at < b.created_at ? 1 : -1)));
+      const recent = salesRaw.slice(0, 5).map((s: any) => ({ id: s.id, occurred_on: s.occurred_on, customer_name: s.customer_name, product_name: s.product_name, amount: s.amount, status: s.status, channel: s.channel }));
       res.json({ profile, period: { from: start, to: end }, obligations, recentSales: recent });
     }),
   );

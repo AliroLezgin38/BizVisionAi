@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { FileCode, FileDown, Plus, Trash2 } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api, download } from "../lib/api";
 import { azn, formatDate, fromInput, todayIso, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Invoice {
   id: string;
@@ -32,14 +35,6 @@ interface InvoiceLine {
   gross: number;
 }
 
-const KINDS: Record<string, string> = { default: "Adi qaimə", advance: "Avans qaiməsi", credit: "Kredit qeydiyyatı" };
-const STATUS: Record<string, { label: string; tone: "gray" | "amber" | "green" | "blue" }> = {
-  draft: { label: "Qaralama", tone: "gray" },
-  issued: { label: "Verilib", tone: "blue" },
-  confirmed: { label: "Təsdiqlənib", tone: "green" },
-  cancelled: { label: "Ləğv", tone: "amber" },
-};
-
 const blankLine = { description: "", code: "", unit: "ədəd", qty: "1", unitPrice: "", vatRate: "18" };
 
 /** Mirrors the server's `invoiceXmlFilename`, e.g. BVA-2026-000006.xml. */
@@ -57,6 +52,13 @@ export default function Invoices() {
 
   const invoices = useAsync(() => api.get<{ invoices: Invoice[]; total: number; totals: { gross: number; vat: number } }>("/invoices?limit=50"), []);
   const counterparties = useAsync(() => api.get<{ counterparties: { id: string; name: string; voen: string }[] }>("/counterparties?limit=100"), []);
+  const reference = useReference();
+  const invoiceKinds = refOptions(reference.data?.groups, "invoice_kinds");
+  const kindLabels = refLabels(invoiceKinds);
+  const invoiceStatuses = refOptions(reference.data?.groups, "invoice_statuses");
+  const statusLabels = refLabels(invoiceStatuses);
+  const statusTones = refTones(invoiceStatuses);
+  const vatRates = refOptions(reference.data?.groups, "vat_rates");
 
   const [form, setForm] = useState({
     kind: "default",
@@ -162,6 +164,7 @@ export default function Invoices() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       <Card>
         <h2 className="text-xl font-semibold">e-qaimə axını: yüklə → imzala → portala yüklə</h2>
@@ -207,7 +210,7 @@ export default function Invoices() {
                       {row.series}-{row.number}
                     </button>
                   </td>
-                  <td className="text-muted">{KINDS[row.kind] ?? row.kind}</td>
+                  <td className="text-muted">{kindLabels[row.kind] ?? row.kind}</td>
                   <td>
                     {row.counterparty_name}
                     <div className="text-xs text-muted">{row.counterparty_voen}</div>
@@ -216,7 +219,7 @@ export default function Invoices() {
                   <td className="whitespace-nowrap">{azn(row.gross_total)}</td>
                   <td className="whitespace-nowrap text-muted">{azn(row.vat_total)}</td>
                   <td>
-                    <Badge tone={STATUS[row.status]?.tone ?? "gray"}>{STATUS[row.status]?.label ?? row.status}</Badge>
+                    <Badge tone={(statusTones[row.status] as Tone) ?? "gray"}>{statusLabels[row.status] ?? row.status}</Badge>
                   </td>
                   <td>
                     <div className="flex gap-2">
@@ -262,7 +265,7 @@ export default function Invoices() {
                 label="Qaimənin növü"
                 value={form.kind}
                 onChange={(v) => setForm({ ...form, kind: v })}
-                options={Object.entries(KINDS).map(([value, label]) => ({ value, label }))}
+                options={invoiceKinds}
               />
               <Input label="Tarix" type="date" value={form.issuedAt} onChange={(v) => setForm({ ...form, issuedAt: v })} required />
             </div>
@@ -336,9 +339,12 @@ export default function Invoices() {
                     value={line.vatRate}
                     onChange={(e) => updateLine(index, "vatRate", e.target.value)}
                   >
-                    <option value="18">18%</option>
-                    <option value="8">8%</option>
-                    <option value="0">0%</option>
+                    {vatRates.length === 0 && <option value="">Yüklənir…</option>}
+                    {vatRates.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"

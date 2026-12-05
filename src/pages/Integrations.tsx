@@ -4,6 +4,8 @@ import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refOptions, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Integration {
   id: string;
@@ -68,6 +70,8 @@ export default function Integrations() {
     [],
   );
   const database = useAsync(() => api.get<DatabaseStatus>("/integrations/database"), []);
+  const reference = useReference();
+  const integrationKinds = refOptions(reference.data?.groups, "integration_kinds");
 
   async function addIntegration(event: React.FormEvent) {
     event.preventDefault();
@@ -142,6 +146,7 @@ export default function Integrations() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
       {newKey && (
         <Notice tone="warn">
@@ -252,7 +257,7 @@ export default function Integrations() {
           <div>
             <h2 className="text-xl font-semibold">MongoDB (Atlas)</h2>
             <p className="mt-1 text-sm text-muted">
-              Sənəd və hadisə anbarı: audit jurnalı burada saxlanılır. Qaimə, vergi və satış məlumatları relyasiya bazasında qalır.
+              Bütün tətbiq məlumatları (qaimə, vergi, satış, audit jurnalı və istinad kataloqları) MongoDB-də saxlanılır.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -356,11 +361,7 @@ export default function Integrations() {
               label="Növ"
               value={integrationForm.kind}
               onChange={(v) => setIntegrationForm({ ...integrationForm, kind: v })}
-              options={[
-                { value: "erp", label: "ERP / 1C" },
-                { value: "crm", label: "CRM" },
-                { value: "pos", label: "POS / kassa" },
-              ]}
+              options={integrationKinds}
             />
             <Input label="Ad" value={integrationForm.name} onChange={(v) => setIntegrationForm({ ...integrationForm, name: v })} required />
             <div className="flex justify-end gap-3">

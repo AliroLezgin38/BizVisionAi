@@ -3,13 +3,11 @@ import { ArrowRight, ArrowUpRight, ChevronDown, Eye, EyeOff, Sparkles } from "lu
 import { LineArea } from "../components/charts";
 import { useAuth } from "../lib/auth";
 import { ErrorNote } from "../components/ui/State";
-
-const TAX_MODES = [
-  { value: "vat", label: "ƏDV ödəyicisi (18%)" },
-  { value: "simplified", label: "Sadələşdirilmiş (2%)" },
-  { value: "simplified_catering", label: "Sadələşdirilmiş — iaşə (8%)" },
-  { value: "profit", label: "Mənfəət vergisi (20%)" },
-];
+import { api } from "../lib/api";
+import { refList, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
+import type { LandingHero } from "../lib/reference";
+import { useEffect } from "react";
 
 const inputClass = "h-12 w-full rounded-xl border border-line px-4 text-sm outline-none focus:border-brand";
 
@@ -27,6 +25,15 @@ export default function Login() {
   const [companyName, setCompanyName] = useState("");
   const [voen, setVoen] = useState("");
   const [taxMode, setTaxMode] = useState("vat");
+  const reference = useReference();
+  const hero = refList<LandingHero>(reference.data?.groups, "landing_hero")[0] ?? null;
+  const [taxModes, setTaxModes] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    api
+      .get<{ modes: { value: string; label: string }[] }>("/tax/modes")
+      .then((data) => setTaxModes(data.modes ?? []))
+      .catch(() => setTaxModes([]));
+  }, []);
   const [sector, setSector] = useState("");
   const [consent, setConsent] = useState(false);
 
@@ -90,8 +97,8 @@ export default function Login() {
           <div className="mb-8 rounded-3xl bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between">
               <div>
-                <div className="font-semibold">Biznesiniz bir baxışda</div>
-                <div className="mt-1 text-sm text-muted">Son 6 ay</div>
+                <div className="font-semibold">{hero?.title ?? "Biznesiniz bir baxışda"}</div>
+                <div className="mt-1 text-sm text-muted">{hero?.subtitle ?? "Son 6 ay"}</div>
               </div>
               <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
                 <ArrowUpRight size={12} /> canlı data
@@ -101,14 +108,16 @@ export default function Login() {
               <span className="text-4xl font-semibold">₼ satış</span>
               <span className="text-sm text-muted">və vergi ehtiyatı</span>
             </div>
-            <LineArea
-              className="mt-4"
-              series={[26, 28, 25, 34, 31, 40, 36, 44, 41, 48, 45, 51]}
-              min={20}
-              max={52}
-              ticks={["", "", ""]}
-              labels={["İyn", "İyl", "Avq", "Sen", "Okt", "Noy"]}
-            />
+            {hero && (
+              <LineArea
+                className="mt-4"
+                series={hero.series}
+                min={Math.min(...hero.series) - 6}
+                max={Math.max(...hero.series) + 1}
+                ticks={["", "", ""]}
+                labels={hero.labels}
+              />
+            )}
             <div className="mt-5 flex items-start gap-3">
               <Sparkles size={22} className="mt-0.5 text-ai-text" />
               <div>
@@ -146,6 +155,7 @@ export default function Login() {
 
           <form className="mt-7 space-y-4" onSubmit={submit}>
             {error && <ErrorNote message={error} />}
+            <ReferenceNotice error={reference.error} />
 
             <label className="block">
               <span className="mb-2 block text-sm font-medium">E-poçt ünvanı</span>
@@ -206,7 +216,7 @@ export default function Login() {
                   <label className="block">
                     <span className="mb-2 block text-sm font-medium">Vergi rejimi</span>
                     <select className={inputClass} value={taxMode} onChange={(e) => setTaxMode(e.target.value)}>
-                      {TAX_MODES.map((option) => (
+                      {taxModes.map((option) => (
                         <option key={option.value} value={option.value}>
                           {option.label}
                         </option>

@@ -1,8 +1,11 @@
 import { getDb } from "./db/client.js";
 import { migrate } from "./db/migrate.js";
 import { ensureDemoContent, seedDemo, seedKnowledge } from "./db/seed.js";
-import { seedTaxRules } from "./routes/tax.js";
+import { seedReference } from "./db/reference.js";
+import { seedTaxRules, seedTaxModes } from "./routes/tax.js";
 import { seedContractTemplates } from "./routes/documents.js";
+import { seedPlans } from "./routes/commerce.js";
+import { seedAiSuggestions } from "./routes/ai.js";
 import { sendDueReminders } from "./routes/commerce.js";
 import { collectSignals, generateRecommendations } from "./routes/ai.js";
 import { createApp } from "./app.js";
@@ -14,8 +17,12 @@ async function bootstrap() {
   console.log(`[db] connected (${db.kind})`);
 
   await migrate(db);
+  await seedReference(db);
   await seedTaxRules(db);
+  await seedTaxModes(db);
   await seedContractTemplates(db);
+  await seedPlans(db);
+  await seedAiSuggestions(db);
   await seedKnowledge(db);
 
   if (env.nodeEnv !== "production") {

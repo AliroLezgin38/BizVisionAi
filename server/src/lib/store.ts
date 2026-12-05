@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db/client.js";
 import { nowIso, todayIso } from "./dates.js";
@@ -21,11 +22,11 @@ export interface Profile extends ProfileLike {
 }
 
 export async function getProfile(db: Db, orgId: string): Promise<Profile | null> {
-  return db.one<Profile>(`SELECT * FROM business_profiles WHERE org_id = $1`, [orgId]);
+  return db.collection<Profile>("business_profiles").findOne({ org_id: orgId });
 }
 
 export async function getOrgName(db: Db, orgId: string): Promise<string> {
-  const row = await db.one<{ name: string }>(`SELECT name FROM organizations WHERE id = $1`, [orgId]);
+  const row = await db.collection<{ name: string }>("organizations").findOne({ id: orgId });
   return row?.name ?? "Biznes";
 }
 
@@ -35,39 +36,13 @@ export async function listSales(
   range?: { from?: string; to?: string },
   limit = 2000,
 ): Promise<SalesRow[]> {
-  const params: (string | number)[] = [orgId];
-  let sql = `SELECT amount, vat_amount, vat_rate, status, occurred_on FROM sales WHERE org_id = $1`;
-  if (range?.from) {
-    params.push(range.from);
-    sql += ` AND occurred_on >= $${params.length}`;
-  }
-  if (range?.to) {
-    params.push(range.to);
-    sql += ` AND occurred_on <= $${params.length}`;
-  }
-  sql += ` ORDER BY occurred_on ASC LIMIT ${limit}`;
-  return db.query<SalesRow>(sql, params);
+  const filter: Record<string, unknown> = { org_id: orgId };
+  if (range?.from) filter.occurred_on = { ...(filter.occurred_on as object), $gte: range.from };
+  if (range?.to) filter.occurred_on = { ...(filter.occurred_on as object), $lte: range.to };
+  const rows = await db.collection<SalesRow>("sales").find(filter, { sort: { occurred_on: 1 } });
+  return rows.slice(0, limit);
 }
 
-export interface Summary {
-  revenue: number;
-  vat: number;
-  expenses: number;
-  cogs: number;
-  grossProfit: number;
-  taxEstimate: number;
-  netProfit: number;
-  margin: number;
-  orders: number;
-  averageOrder: number;
-  previous: { revenue: number; netProfit: number; margin: number };
-  change: { revenue: number; netProfit: number; margin: number };
-}
-
-/**
- * Net profit is computed after cost of goods, expenses and the tax that the
- * active regime actually charges on that revenue — never an LLM estimate.
- */
 export function computeSummary(
   sales: { amount: number; vat_amount: number; qty: number; cost: number | null; status: string }[],
   expenses: number,
@@ -91,15 +66,7 @@ export function computeSummary(
   else taxEstimate = base > 0 ? roundHalfUp(base * 0.2) : 0;
 
   const netProfit = base - taxEstimate;
-  return {
-    revenue,
-    vat,
-    cogs,
-    grossProfit,
-    taxEstimate,
-    netProfit,
-    margin: pct(netProfit, revenue),
-  };
+  return { revenue, vat, cogs, grossProfit, taxEstimate, netProfit, margin: pct(netProfit, revenue) };
 }
 
 export async function analyticsSummary(
@@ -108,37 +75,36 @@ export async function analyticsSummary(
   profile: Profile,
   from: string,
   to: string,
-): Promise<Summary> {
-  const rows = await db.query<{ amount: number; vat_amount: number; qty: number; status: string; cost: number | null }>(
-    `SELECT s.amount, s.vat_amount, s.qty, s.status, (s.qty * COALESCE(p.cost_price, 0)) AS cost
-       FROM sales s LEFT JOIN products p ON p.id = s.product_id
-      WHERE s.org_id = $1 AND s.occurred_on BETWEEN $2 AND $3`,
-    [orgId, from, to],
-  );
-  const expensesRow = await db.one<{ total: number | null }>(
-    `SELECT SUM(amount) AS total FROM expenses WHERE org_id = $1 AND occurred_on BETWEEN $2 AND $3`,
-    [orgId, from, to],
-  );
-  const expenses = Number(expensesRow?.total ?? 0);
+): Promise<import("./store.js").Summary> {
+  const sales = await db.collection<any>("sales").find({ org_id: orgId, occurred_on: { $gte: from, $lte: to } });
+  const products = await db.collection<any>("products").find({ org_id: orgId });
+  const productMap = new Map(products.map((p: any) => [p.id, p]));
+  const rows = sales.map((s: any) => ({
+    amount: s.amount,
+    vat_amount: s.vat_amount,
+    qty: s.qty,
+    status: s.status,
+    cost: (s.qty ?? 1) * (productMap.get(s.product_id)?.cost_price ?? 0),
+  }));
+  const expensesRows = await db.collection<any>("expenses").find({ org_id: orgId, occurred_on: { $gte: from, $lte: to } });
+  const expenses = expensesRows.reduce((a: number, e: any) => a + (e.amount ?? 0), 0);
   const summary = computeSummary(rows, expenses, profile);
 
-  const dayCount = Math.max(
-    1,
-    Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1,
-  );
+  // previous period
+  const dayCount = Math.max(1, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1);
   const prevTo = new Date(new Date(from).getTime() - 86_400_000).toISOString().slice(0, 10);
   const prevFrom = new Date(new Date(prevTo).getTime() - (dayCount - 1) * 86_400_000).toISOString().slice(0, 10);
-  const prevRows = await db.query<{ amount: number; vat_amount: number; qty: number; status: string; cost: number | null }>(
-    `SELECT s.amount, s.vat_amount, s.qty, s.status, (s.qty * COALESCE(p.cost_price, 0)) AS cost
-       FROM sales s LEFT JOIN products p ON p.id = s.product_id
-      WHERE s.org_id = $1 AND s.occurred_on BETWEEN $2 AND $3`,
-    [orgId, prevFrom, prevTo],
-  );
-  const prevExpensesRow = await db.one<{ total: number | null }>(
-    `SELECT SUM(amount) AS total FROM expenses WHERE org_id = $1 AND occurred_on BETWEEN $2 AND $3`,
-    [orgId, prevFrom, prevTo],
-  );
-  const previous = computeSummary(prevRows, Number(prevExpensesRow?.total ?? 0), profile);
+  const prevSales = await db.collection<any>("sales").find({ org_id: orgId, occurred_on: { $gte: prevFrom, $lte: prevTo } });
+  const prevRows = prevSales.map((s: any) => ({
+    amount: s.amount,
+    vat_amount: s.vat_amount,
+    qty: s.qty,
+    status: s.status,
+    cost: (s.qty ?? 1) * (productMap.get(s.product_id)?.cost_price ?? 0),
+  }));
+  const prevExpensesRows = await db.collection<any>("expenses").find({ org_id: orgId, occurred_on: { $gte: prevFrom, $lte: prevTo } });
+  const prevExpenses = prevExpensesRows.reduce((a: number, e: any) => a + (e.amount ?? 0), 0);
+  const previous = computeSummary(prevRows, prevExpenses, profile);
 
   const change = (current: number, prev: number) =>
     prev === 0 ? (current > 0 ? 100 : 0) : Math.round(((current - prev) / prev) * 1000) / 10;
@@ -152,19 +118,26 @@ export async function analyticsSummary(
     taxEstimate: summary.taxEstimate,
     netProfit: summary.netProfit,
     margin: summary.margin,
-    orders: rows.filter((r) => r.status !== "cancelled").length,
+    orders: rows.filter((r: any) => r.status !== "cancelled").length,
     averageOrder: rows.length ? Math.round(summary.revenue / Math.max(1, rows.length)) : 0,
-    previous: {
-      revenue: previous.revenue,
-      netProfit: previous.netProfit,
-      margin: previous.margin,
-    },
-    change: {
-      revenue: change(summary.revenue, previous.revenue),
-      netProfit: change(summary.netProfit, previous.netProfit),
-      margin: Math.round((summary.margin - previous.margin) * 10) / 10,
-    },
+    previous: { revenue: previous.revenue, netProfit: previous.netProfit, margin: previous.margin },
+    change: { revenue: change(summary.revenue, previous.revenue), netProfit: change(summary.netProfit, previous.netProfit), margin: Math.round((summary.margin - previous.margin) * 10) / 10 },
   };
+}
+
+export interface Summary {
+  revenue: number;
+  vat: number;
+  expenses: number;
+  cogs: number;
+  grossProfit: number;
+  taxEstimate: number;
+  netProfit: number;
+  margin: number;
+  orders: number;
+  averageOrder: number;
+  previous: { revenue: number; netProfit: number; margin: number };
+  change: { revenue: number; netProfit: number; margin: number };
 }
 
 export async function monthlySeries(
@@ -172,145 +145,120 @@ export async function monthlySeries(
   orgId: string,
   months: number,
 ): Promise<{ month: string; net: number; vat: number; expense: number; profit: number }[]> {
-  const rows = await db.query<{ month: string; net: number; vat: number }>(
-    `SELECT substr(occurred_on, 1, 7) AS month, SUM(amount) AS net, SUM(vat_amount) AS vat
-       FROM sales WHERE org_id = $1 AND status <> 'cancelled'
-      GROUP BY substr(occurred_on, 1, 7) ORDER BY month DESC LIMIT $2`,
-    [orgId, months],
-  );
-  const expenses = await db.query<{ month: string; total: number }>(
-    `SELECT substr(occurred_on, 1, 7) AS month, SUM(amount) AS total
-       FROM expenses WHERE org_id = $1 GROUP BY substr(occurred_on, 1, 7)`,
-    [orgId],
-  );
-  const expenseMap = new Map(expenses.map((e) => [e.month, Number(e.total)]));
-  return rows
-    .map((row) => {
-      const net = Number(row.net);
-      const vat = Number(row.vat);
-      const expense = expenseMap.get(row.month) ?? 0;
-      return {
-        month: row.month,
-        net,
-        vat,
-        expense,
-        profit: net - expense,
-      };
+  const sales = await db.collection<any>("sales").find({ org_id: orgId, status: { $ne: "cancelled" } });
+  const byMonth = new Map<string, { net: number; vat: number }>();
+  for (const s of sales) {
+    const m = String(s.occurred_on).slice(0, 7);
+    const cur = byMonth.get(m) ?? { net: 0, vat: 0 };
+    cur.net += s.amount ?? 0;
+    cur.vat += s.vat_amount ?? 0;
+    byMonth.set(m, cur);
+  }
+  const expenses = await db.collection<any>("expenses").find({ org_id: orgId });
+  const expByMonth = new Map<string, number>();
+  for (const e of expenses) {
+    const m = String(e.occurred_on).slice(0, 7);
+    expByMonth.set(m, (expByMonth.get(m) ?? 0) + (e.amount ?? 0));
+  }
+  const monthsList = [...byMonth.keys()].sort().reverse().slice(0, months);
+  return monthsList
+    .map((m) => {
+      const v = byMonth.get(m)!;
+      const expense = expByMonth.get(m) ?? 0;
+      return { month: m, net: v.net, vat: v.vat, expense, profit: v.net - expense };
     })
     .reverse();
 }
 
 export async function byProduct(db: Db, orgId: string, from: string, to: string) {
-  const rows = await db.query<{
-    product_id: string | null;
-    name: string;
-    qty: number;
-    revenue: number;
-    cost: number;
-    stock_qty: number | null;
-    min_stock: number | null;
-    sale_price: number | null;
-    category: string | null;
-  }>(
-    `SELECT s.product_id, s.product_name AS name, SUM(s.qty) AS qty, SUM(s.amount) AS revenue,
-            SUM(s.qty * COALESCE(p.cost_price, 0)) AS cost,
-            MAX(p.stock_qty) AS stock_qty, MAX(p.min_stock) AS min_stock,
-            MAX(p.sale_price) AS sale_price, MAX(p.category) AS category
-       FROM sales s LEFT JOIN products p ON p.id = s.product_id
-      WHERE s.org_id = $1 AND s.occurred_on BETWEEN $2 AND $3 AND s.status <> 'cancelled'
-      GROUP BY s.product_id, s.product_name
-      ORDER BY revenue DESC`,
-    [orgId, from, to],
-  );
-  return rows.map((row) => ({
-    productId: row.product_id,
-    name: row.name,
-    qty: Number(row.qty),
-    revenue: Number(row.revenue),
-    cost: Number(row.cost),
-    profit: Number(row.revenue) - Number(row.cost),
-    margin: pct(Number(row.revenue) - Number(row.cost), Number(row.revenue)),
-    stockQty: row.stock_qty === null ? null : Number(row.stock_qty),
-    minStock: row.min_stock === null ? null : Number(row.min_stock),
-    salePrice: row.sale_price === null ? null : Number(row.sale_price),
-    category: row.category ?? "",
-  }));
+  const sales = await db.collection<any>("sales").find({ org_id: orgId, occurred_on: { $gte: from, $lte: to }, status: { $ne: "cancelled" } });
+  const products = await db.collection<any>("products").find({ org_id: orgId });
+  const productMap = new Map(products.map((p: any) => [p.id, p]));
+  const groups = new Map<string, any>();
+  for (const s of sales) {
+    const key = s.product_id ?? s.product_name;
+    const g = groups.get(key) ?? { product_id: s.product_id, name: s.product_name, qty: 0, revenue: 0, cost: 0 };
+    g.qty += s.qty ?? 0;
+    g.revenue += s.amount ?? 0;
+    g.cost += (s.qty ?? 0) * (productMap.get(s.product_id)?.cost_price ?? 0);
+    groups.set(key, g);
+  }
+  const result = [...groups.values()].map((g: any) => {
+    const p = productMap.get(g.product_id);
+    return {
+      productId: g.product_id,
+      name: g.name,
+      qty: g.qty,
+      revenue: g.revenue,
+      cost: g.cost,
+      profit: g.revenue - g.cost,
+      margin: pct(g.revenue - g.cost, g.revenue),
+      stockQty: p ? Number(p.stock_qty) : null,
+      minStock: p ? Number(p.min_stock) : null,
+      salePrice: p ? Number(p.sale_price) : null,
+      category: p?.category ?? "",
+    };
+  });
+  result.sort((a, b) => b.revenue - a.revenue);
+  return result;
 }
 
-/** Recompute and upsert tax obligations for a month; paid rows are preserved. */
 export async function refreshObligations(db: Db, orgId: string, profile: Profile, monthIso: string) {
   const sales = await listSales(db, orgId);
-  const expenseRow = await db.one<{ total: number | null }>(
-    `SELECT SUM(amount) AS total FROM expenses WHERE org_id = $1 AND occurred_on <= $2`,
-    [orgId, `${monthIso.slice(0, 7)}-31`],
-  );
-  const drafts = buildObligations(profile, sales, Number(expenseRow?.total ?? 0), monthIso);
+  const expensesAll = await db.collection<any>("expenses").find({ org_id: orgId });
+  const monthPrefix = monthIso.slice(0, 7);
+  const expenseTotal = expensesAll
+    .filter((e: any) => String(e.occurred_on).slice(0, 7) <= monthPrefix)
+    .reduce((a: number, e: any) => a + (e.amount ?? 0), 0);
+  const drafts = buildObligations(profile, sales, expenseTotal, monthIso);
 
   for (const draft of drafts) {
-    const existing = await db.one<{ id: string; status: string }>(
-      `SELECT id, status FROM tax_obligations
-        WHERE org_id = $1 AND rule_code = $2 AND period_start = $3`,
-      [orgId, draft.ruleCode, draft.periodStart],
-    );
+    const existing = await db.collection<any>("tax_obligations").findOne({ org_id: orgId, rule_code: draft.ruleCode, period_start: draft.periodStart });
     if (existing) {
       if (existing.status === "paid") continue;
-      await db.query(
-        `UPDATE tax_obligations SET title = $1, period_label = $2, due_date = $3, amount_due = $4, computed = $5
-          WHERE id = $6`,
-        [
-          draft.title,
-          draft.periodLabel,
-          draft.dueDate,
-          draft.amountDue,
-          JSON.stringify(draft.computed),
-          existing.id,
-        ],
+      await db.collection("tax_obligations").updateOne(
+        { id: existing.id },
+        { $set: { title: draft.title, period_label: draft.periodLabel, due_date: draft.dueDate, amount_due: draft.amountDue, computed: JSON.stringify(draft.computed) } },
       );
     } else {
-      await db.query(
-        `INSERT INTO tax_obligations
-          (id, org_id, rule_code, title, period_label, period_start, due_date, amount_due, status, computed, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10)`,
-        [
-          randomUUID(),
-          orgId,
-          draft.ruleCode,
-          draft.title,
-          draft.periodLabel,
-          draft.periodStart,
-          draft.dueDate,
-          draft.amountDue,
-          JSON.stringify(draft.computed),
-          nowIso(),
-        ],
-      );
+      await db.collection("tax_obligations").insertOne({
+        id: randomUUID(),
+        org_id: orgId,
+        rule_code: draft.ruleCode,
+        title: draft.title,
+        period_label: draft.periodLabel,
+        period_start: draft.periodStart,
+        due_date: draft.dueDate,
+        amount_due: draft.amountDue,
+        status: "pending",
+        computed: JSON.stringify(draft.computed),
+        created_at: nowIso(),
+      });
     }
   }
 
-  for (const row of await db.query<{ id: string; due_date: string; status: string }>(
-    `SELECT id, due_date, status FROM tax_obligations WHERE org_id = $1`,
-    [orgId],
-  )) {
-    const overdue = row.status === "pending" && row.due_date < todayIso();
-    if (overdue) await db.query(`UPDATE tax_obligations SET status = 'overdue' WHERE id = $1`, [row.id]);
-  }
+  const today = todayIso();
+  await db
+    .collection("tax_obligations")
+    .updateMany({ org_id: orgId, status: "pending", due_date: { $lt: today } }, { $set: { status: "overdue" } });
 }
 
 export async function nextInvoiceNumber(db: Db, orgId: string, series = "BVA"): Promise<string> {
-  const row = await db.one<{ count: number | null }>(
-    `SELECT COUNT(*) AS count FROM invoices WHERE org_id = $1 AND series = $2`,
-    [orgId, series],
-  );
-  const next = Number(row?.count ?? 0) + 1;
+  const count = await db.collection("invoices").countDocuments({ org_id: orgId, series });
+  const next = count + 1;
   return `${String(next).padStart(6, "0")}`;
 }
 
 export async function ensureSubscription(db: Db, orgId: string): Promise<void> {
-  const existing = await db.one(`SELECT id FROM subscriptions WHERE org_id = $1`, [orgId]);
+  const existing = await db.collection("subscriptions").findOne({ org_id: orgId });
   if (existing) return;
-  await db.query(
-    `INSERT INTO subscriptions (id, org_id, plan, status, provider, created_at, updated_at)
-     VALUES ($1,$2,'starter','trialing','none',$3,$4)`,
-    [randomUUID(), orgId, nowIso(), nowIso()],
-  );
+  await db.collection("subscriptions").insertOne({
+    id: randomUUID(),
+    org_id: orgId,
+    plan: "starter",
+    status: "trialing",
+    provider: "none",
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  });
 }

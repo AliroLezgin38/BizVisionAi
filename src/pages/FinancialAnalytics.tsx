@@ -5,6 +5,8 @@ import { Empty, Loading, Notice } from "../components/ui/State";
 import { LineArea } from "../components/charts";
 import { api } from "../lib/api";
 import { azn, formatDate, MONTHS_SHORT, percent, useAsync } from "../lib/format";
+import { refOptions, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Summary {
   revenue: number;
@@ -44,6 +46,8 @@ export default function FinancialAnalytics() {
   const monthly = useAsync(() => api.get<{ months: { month: string; net: number; vat: number; expense: number; profit: number }[] }>(`/analytics/monthly?months=${months}`), [months]);
   const products = useAsync(() => api.get<{ products: ProductRow[]; period: { from: string; to: string } }>("/analytics/by-product"), []);
   const comparison = useAsync(() => api.get<{ comparison: Comparison[]; current: string; note: string }>("/analytics/tax-comparison"), []);
+  const reference = useReference();
+  const periodOptions = refOptions(reference.data?.groups, "analytics_periods");
 
   if (summary.loading) return <Loading />;
   const s = summary.data?.summary;
@@ -64,12 +68,16 @@ export default function FinancialAnalytics() {
             onChange={(event) => setMonths(Number(event.target.value))}
             className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
           >
-            <option value={6}>Son 6 ay</option>
-            <option value={12}>Son 12 ay</option>
-            <option value={24}>Son 24 ay</option>
+            {periodOptions.map((option) => (
+              <option key={option.value} value={Number(option.value)}>
+                {option.label}
+              </option>
+            ))}
           </select>
         }
       />
+
+      <ReferenceNotice error={reference.error} />
 
       {s && (
         <>

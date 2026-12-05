@@ -54,13 +54,6 @@ export function percent(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
 }
 
-export const TAX_MODES: Record<string, string> = {
-  vat: "ƏDV ödəyicisi",
-  simplified: "Sadələşdirilmiş (2%)",
-  simplified_catering: "Sadələşdirilmiş — iaşə (8%)",
-  profit: "Mənfəət vergisi (20%)",
-};
-
 interface AsyncState<T> {
   data: T | null;
   error: string | null;

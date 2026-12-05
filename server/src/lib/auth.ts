@@ -63,11 +63,14 @@ export async function createSession(
 ): Promise<{ token: string; expiresAt: string }> {
   const token = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await db.query(
-    `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [randomUUID(), userId, sha256(token), userAgent ?? null, expires.toISOString(), nowIso()],
-  );
+  await db.collection("sessions").insertOne({
+    id: randomUUID(),
+    user_id: userId,
+    token_hash: sha256(token),
+    user_agent: userAgent ?? null,
+    expires_at: expires.toISOString(),
+    created_at: nowIso(),
+  });
   return { token, expiresAt: expires.toISOString() };
 }
 
@@ -86,7 +89,7 @@ export function clearSessionCookie(res: Response): void {
 }
 
 export async function destroySession(db: Db, token: string): Promise<void> {
-  await db.query(`DELETE FROM sessions WHERE token_hash = $1`, [sha256(token)]);
+  await db.collection("sessions").deleteMany({ token_hash: sha256(token) });
 }
 
 export function getSessionToken(req: Request): string | undefined {
@@ -98,16 +101,10 @@ export function getSessionToken(req: Request): string | undefined {
 }
 
 async function resolveApiKey(db: Db, token: string): Promise<{ orgId: string; userId: string } | null> {
-  const row = await db.one<{ id: string; org_id: string }>(
-    `SELECT id, org_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`,
-    [sha256(token)],
-  );
+  const row = await db.collection<{ id: string; org_id: string }>("api_keys").findOne({ key_hash: sha256(token), revoked_at: null });
   if (!row) return null;
-  await db.query(`UPDATE api_keys SET last_used_at = $1 WHERE id = $2`, [nowIso(), row.id]);
-  const owner = await db.one<{ user_id: string }>(
-    `SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner' LIMIT 1`,
-    [row.org_id],
-  );
+  await db.collection("api_keys").updateOne({ id: row.id }, { $set: { last_used_at: nowIso() } });
+  const owner = await db.collection<{ user_id: string }>("memberships").findOne({ org_id: row.org_id, role: "owner" });
   return { orgId: row.org_id, userId: owner?.user_id ?? "api" };
 }
 
@@ -124,41 +121,28 @@ export async function authenticate(db: Db, req: Request): Promise<AuthContext | 
   const token = getSessionToken(req);
   if (!token) return null;
 
-  const row = await db.one<{
-    session_id: string;
-    user_id: string;
-    email: string;
-    full_name: string;
-    expires_at: string;
-    org_id: string | null;
-    role: OrgRole | null;
-  }>(
-    `SELECT s.id AS session_id, u.id AS user_id, u.email, u.full_name, s.expires_at,
-            m.org_id, m.role
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       LEFT JOIN memberships m ON m.user_id = u.id
-      WHERE s.token_hash = $1
-      ORDER BY m.created_at ASC
-      LIMIT 1`,
-    [sha256(token)],
-  );
-  if (!row) return null;
-  if (new Date(row.expires_at).getTime() < Date.now()) {
-    await db.query(`DELETE FROM sessions WHERE id = $1`, [row.session_id]);
+  const session = await db.collection<{ id: string; user_id: string; expires_at: string }>("sessions").findOne({ token_hash: sha256(token) });
+  if (!session) return null;
+  if (new Date(session.expires_at).getTime() < Date.now()) {
+    await db.collection("sessions").deleteOne({ id: session.id });
     return null;
   }
-  if (!row.org_id) {
-    return { userId: row.user_id, orgId: "", role: "owner", via: "session", sessionId: row.session_id, email: row.email, fullName: row.full_name };
+  const user = await db.collection<{ id: string; email: string; full_name: string }>("users").findOne({ id: session.user_id });
+  if (!user) return null;
+  const memberships = await db.collection<{ org_id: string; role: OrgRole; created_at: string }>("memberships").find({ user_id: user.id });
+  memberships.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+  const m = memberships[0];
+  if (!m) {
+    return { userId: user.id, orgId: "", role: "owner", via: "session", sessionId: session.id, email: user.email, fullName: user.full_name };
   }
   return {
-    userId: row.user_id,
-    orgId: row.org_id,
-    role: row.role ?? "owner",
+    userId: user.id,
+    orgId: m.org_id,
+    role: m.role ?? "owner",
     via: "session",
-    sessionId: row.session_id,
-    email: row.email,
-    fullName: row.full_name,
+    sessionId: session.id,
+    email: user.email,
+    fullName: user.full_name,
   };
 }
 
@@ -193,7 +177,7 @@ export function requireOrg(req: Request): AuthContext & { orgId: string } {
   return req.auth as AuthContext & { orgId: string };
 }
 
-const ROLE_RANK: Record<OrgRole, number> = { viewer: 1, accountant: 2, owner: 3, admin: 4 };
+const ROLE_RANK: Record<OrgRole, number> = { viewer: 1, accountant: 2, owner: 4, admin: 4 };
 
 export function requireRole(req: Request, minimum: OrgRole): AuthContext & { orgId: string } {
   const auth = requireOrg(req);
@@ -212,26 +196,21 @@ export async function audit(
   meta: Record<string, unknown> = {},
 ): Promise<void> {
   try {
-    await db.query(
-      `INSERT INTO audit_log (id, org_id, user_id, action, entity, entity_id, meta, ip, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        randomUUID(),
-        req.auth?.orgId ?? null,
-        req.auth?.userId ?? null,
-        action,
-        entity,
-        entityId ?? null,
-        JSON.stringify(meta),
-        req.ip ?? null,
-        nowIso(),
-      ],
-    );
+    await db.collection("audit_log").insertOne({
+      id: randomUUID(),
+      org_id: req.auth?.orgId ?? null,
+      user_id: req.auth?.userId ?? null,
+      action,
+      entity,
+      entity_id: entityId ?? null,
+      meta: JSON.stringify(meta),
+      ip: req.ip ?? null,
+      created_at: nowIso(),
+    });
   } catch {
     // Audit failures must never break the request they describe.
   }
 
-  // Mirror to the document store (no-op when MongoDB is not configured).
   recordAuditEvent({
     id: randomUUID(),
     orgId: req.auth?.orgId ?? null,
@@ -253,11 +232,15 @@ export async function notify(
   kind = "info",
   userId: string | null = null,
 ): Promise<void> {
-  await db.query(
-    `INSERT INTO notifications (id, org_id, user_id, kind, title, body, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [randomUUID(), orgId, userId, kind, title, body, nowIso()],
-  );
+  await db.collection("notifications").insertOne({
+    id: randomUUID(),
+    org_id: orgId,
+    user_id: userId,
+    kind,
+    title,
+    body,
+    created_at: nowIso(),
+  });
 }
 
 export { SESSION_COOKIE, sha256, randomUUID };

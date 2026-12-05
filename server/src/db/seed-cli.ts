@@ -1,13 +1,20 @@
 import { getDb } from "./client.js";
 import { migrate } from "./migrate.js";
 import { seedDemo, seedKnowledge } from "./seed.js";
-import { seedTaxRules } from "../routes/tax.js";
+import { seedTaxRules, seedTaxModes } from "../routes/tax.js";
 import { seedContractTemplates } from "../routes/documents.js";
+import { seedPlans } from "../routes/commerce.js";
+import { seedAiSuggestions } from "../routes/ai.js";
+import { seedReference } from "./reference.js";
 
 const db = await getDb();
 await migrate(db);
+await seedReference(db);
 await seedTaxRules(db);
+await seedTaxModes(db);
 await seedContractTemplates(db);
+await seedPlans(db);
+await seedAiSuggestions(db);
 await seedKnowledge(db);
 const demo = await seedDemo(db);
 console.log(demo ? `Demo hesab: ${demo.email} / ${demo.password}` : "Demo data artıq mövcuddur.");

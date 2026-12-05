@@ -35,9 +35,8 @@ npm run dev
 
 | Dəyişən | Təyinat |
 | --- | --- |
-| `DATABASE_URL` | Boş olduqda quraşdırılmış **PGlite** (`server/data/pglite`) istifadə olunur; dolu olduqda PostgreSQL (`pg`) |
 | `AUTH_SECRET` | Sessiya heşləri üçün sirr (istehsalda mütləq dəyişin) |
-| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas (Opsional) — audit/hadisə jurnalı üçün sənəd anbarı |
+| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas (tələb olunur) — bütün tranzaksiya datası və audit jurnalı |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL`, `AI_EMBED_MODEL` | İstənilən OpenAI-uyğun model (chat + embedding) |
 | `TREND_PROVIDER`, `TREND_API_KEY` | `none` / `serpapi` / `dataforseo` |
 | `SMTP_URL`, `MAIL_FROM` | E-poçt xatırlatmaları |

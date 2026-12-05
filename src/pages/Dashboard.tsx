@@ -6,6 +6,8 @@ import { LineArea } from "../components/charts";
 import { api } from "../lib/api";
 import { azn, formatDate, MONTHS_SHORT, percent, useAsync } from "../lib/format";
 import { useAuth } from "../lib/auth";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import type { Tone } from "../components/ui";
 
 interface Summary {
   revenue: number;
@@ -46,6 +48,10 @@ export default function Dashboard() {
       topRecommendation: recommendations.recommendations[0] ?? null,
     };
   }, []);
+  const reference = useReference();
+  const saleStatuses = refOptions(reference.data?.groups, "sale_statuses");
+  const saleStatusLabel = refLabels(saleStatuses);
+  const saleStatusTone = refTones(saleStatuses);
 
   if (loading) return <Loading />;
   if (error) return <ErrorNote message={error} />;
@@ -128,8 +134,8 @@ export default function Dashboard() {
                       <td className="text-muted">{sale.product_name}</td>
                       <td>{azn(sale.amount)}</td>
                       <td>
-                        <Badge tone={sale.status === "paid" ? "green" : sale.status === "cancelled" ? "gray" : "amber"}>
-                          {sale.status === "paid" ? "Ödənilib" : sale.status === "cancelled" ? "Ləğv" : "Gözləyir"}
+                        <Badge tone={(saleStatusTone[sale.status] as Tone) ?? "gray"}>
+                          {saleStatusLabel[sale.status] ?? sale.status}
                         </Badge>
                       </td>
                     </tr>

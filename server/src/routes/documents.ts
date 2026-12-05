@@ -1,8 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { Document, Packer, Paragraph, TextRun, HeadingLevel } from "docx";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
+import { getReference } from "../db/reference.js";
 import { handler, parse, notFound, badRequest, conflict, pageParams } from "../lib/http.js";
 import { requireOrg, requireRole, audit } from "../lib/auth.js";
 import { nowIso, todayIso, formatAzDate, isValidIso } from "../lib/dates.js";
@@ -136,24 +138,6 @@ export const DEFAULT_TEMPLATES = [
   },
 ];
 
-const CONTRACT_VARIABLES = [
-  "muqavile_nomresi",
-  "tarix",
-  "yer",
-  "satici",
-  "satici_voen",
-  "satici_unvan",
-  "alici",
-  "alici_voen",
-  "alici_unvan",
-  "predmet",
-  "mebleg",
-  "edv_qeyd",
-  "odenis_seraiti",
-  "muddet",
-  "gecikme_faiz",
-];
-
 export function fillTemplate(body: string, values: Record<string, string>): string {
   return body.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/g, (_match, key: string) => values[key] ?? `{{${key}}}`);
 }
@@ -166,10 +150,10 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/templates",
     handler(async (req, res) => {
       requireOrg(req);
-      const rows = await db.query(
-        `SELECT id, code, name, status, version, legal_ref, updated_at FROM contract_templates ORDER BY name`,
-      );
-      res.json({ templates: rows, variables: CONTRACT_VARIABLES });
+      const rows = await db.collection<any>("contract_templates").find({});
+      rows.sort((a: any, b: any) => (a.name < b.name ? -1 : 1));
+      const variables = await getReference(db, "contract_variables");
+      res.json({ templates: rows.map((r: any) => ({ id: r.id, code: r.code, name: r.name, status: r.status, version: r.version, legal_ref: r.legal_ref, updated_at: r.updated_at })), variables });
     }),
   );
 
@@ -177,12 +161,11 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/templates/:code",
     handler(async (req, res) => {
       requireOrg(req);
-      const row = await db.one(
-        `SELECT * FROM contract_templates WHERE code = $1 ORDER BY version DESC LIMIT 1`,
-        [req.params.code],
-      );
+      const all = await db.collection<any>("contract_templates").find({ code: req.params.code });
+      all.sort((a: any, b: any) => (b.version ?? 0) - (a.version ?? 0));
+      const row = all[0] ?? null;
       if (!row) throw notFound("Şablon tapılmadı");
-      res.json({ template: row, variables: CONTRACT_VARIABLES });
+      res.json({ template: row, variables: await getReference(db, "contract_variables") });
     }),
   );
 
@@ -199,17 +182,14 @@ export function documentsRoutes(db: Db): Router {
         }),
         req.body,
       );
-      const last = await db.one<{ version: number | null }>(
-        `SELECT MAX(version) AS version FROM contract_templates WHERE code = $1`,
-        [body.code],
-      );
-      const version = Number(last?.version ?? 0) + 1;
+      const existing = await db.collection<any>("contract_templates").find({ code: body.code });
+      const maxVersion = existing.reduce((m: number, r: any) => Math.max(m, r.version ?? 0), 0);
+      const version = maxVersion + 1;
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO contract_templates (id, code, name, body_md, variables, status, version, legal_ref, updated_at)
-         VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8)`,
-        [id, body.code, body.name, body.body, JSON.stringify(CONTRACT_VARIABLES), version, body.legalRef, nowIso()],
-      );
+      await db.collection("contract_templates").insertOne({
+        id, code: body.code, name: body.name, body_md: body.body, variables: JSON.stringify(await getReference(db, "contract_variables")),
+        status: "pending", version, legal_ref: body.legalRef, updated_at: nowIso(),
+      });
       res.status(201).json({ id, version, status: "pending" });
     }),
   );
@@ -218,10 +198,7 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/templates/:id/approve",
     handler(async (req, res) => {
       const auth = requireRole(req, "admin");
-      await db.query(
-        `UPDATE contract_templates SET status = 'approved', approved_by = $1, approved_at = $2 WHERE id = $3`,
-        [auth.userId, nowIso(), req.params.id],
-      );
+      await db.collection("contract_templates").updateOne({ id: req.params.id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
       res.json({ ok: true });
     }),
   );
@@ -231,15 +208,11 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { limit, offset } = pageParams(req);
-      const rows = await db.query(
-        `SELECT id, number, title, counterparty_name, amount, status, created_at
-           FROM contracts WHERE org_id = $1 ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-        [auth.orgId],
-      );
-      const total = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM contracts WHERE org_id = $1`, [
-        auth.orgId,
-      ]);
-      res.json({ contracts: rows, total: Number(total?.count ?? 0) });
+      const all = await db.collection<any>("contracts").find({ org_id: auth.orgId });
+      all.sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1));
+      const total = all.length;
+      const rows = all.slice(offset, offset + limit).map((r: any) => ({ id: r.id, number: r.number, title: r.title, counterparty_name: r.counterparty_name, amount: r.amount, status: r.status, created_at: r.created_at }));
+      res.json({ contracts: rows, total });
     }),
   );
 
@@ -261,25 +234,18 @@ export function documentsRoutes(db: Db): Router {
       );
       const profile = await getProfile(db, auth.orgId);
       if (!profile) throw notFound("Biznes profili tapılmadı");
-      const template = await db.one<{ id: string; code: string; name: string; body_md: string; status: string }>(
-        `SELECT id, code, name, body_md, status FROM contract_templates WHERE code = $1 ORDER BY version DESC LIMIT 1`,
-        [body.templateCode],
-      );
+      const tmplAll = await db.collection<any>("contract_templates").find({ code: body.templateCode });
+      tmplAll.sort((a: any, b: any) => (b.version ?? 0) - (a.version ?? 0));
+      const template = tmplAll[0] ? { id: tmplAll[0].id, code: tmplAll[0].code, name: tmplAll[0].name, body_md: tmplAll[0].body_md, status: tmplAll[0].status } : null;
       if (!template) throw notFound("Şablon tapılmadı");
       if (template.status !== "approved") {
         throw badRequest("Bu şablon ekspert tərəfindən təsdiqlənməyib");
       }
-      const counterparty = body.counterpartyId
-        ? await db.one<{ name: string; voen: string }>(
-            `SELECT name, voen FROM counterparties WHERE id = $1 AND org_id = $2`,
-            [body.counterpartyId, auth.orgId],
-          )
-        : null;
+      const cpDoc = body.counterpartyId ? await db.collection<any>("counterparties").findOne({ id: body.counterpartyId, org_id: auth.orgId }) : null;
+      const counterparty = cpDoc ? { name: cpDoc.name, voen: cpDoc.voen } : null;
 
-      const count = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM contracts WHERE org_id = $1`, [
-        auth.orgId,
-      ]);
-      const number = `BVM-${todayIso().slice(0, 4)}-${String(Number(count?.count ?? 0) + 1).padStart(4, "0")}`;
+      const count = await db.collection("contracts").countDocuments({ org_id: auth.orgId });
+      const number = `BVM-${todayIso().slice(0, 4)}-${String(count + 1).padStart(4, "0")}`;
       const amountQepik = toQepik(body.amount);
 
       const values: Record<string, string> = {
@@ -302,25 +268,21 @@ export function documentsRoutes(db: Db): Router {
       };
       const rendered = fillTemplate(template.body_md, values);
       const id = randomUUID();
-      await db.query(
-        `INSERT INTO contracts (id, org_id, template_id, number, title, counterparty_id, counterparty_name, amount,
-            variables, body_md, status, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft',$11,$12)`,
-        [
-          id,
-          auth.orgId,
-          template.id,
-          number,
-          template.name,
-          body.counterpartyId ?? null,
-          counterparty?.name ?? "",
-          amountQepik,
-          JSON.stringify(values),
-          rendered,
-          auth.userId,
-          nowIso(),
-        ],
-      );
+      await db.collection("contracts").insertOne({
+        id,
+        org_id: auth.orgId,
+        template_id: template.id,
+        number,
+        title: template.name,
+        counterparty_id: body.counterpartyId ?? null,
+        counterparty_name: counterparty?.name ?? "",
+        amount: amountQepik,
+        variables: JSON.stringify(values),
+        body_md: rendered,
+        status: "draft",
+        created_by: auth.userId,
+        created_at: nowIso(),
+      });
       await audit(db, req, "contract.create", "contract", id, { template: template.code });
       res.status(201).json({ id, number, body: rendered });
     }),
@@ -330,10 +292,7 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/:id",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const row = await db.one(`SELECT * FROM contracts WHERE id = $1 AND org_id = $2`, [
-        req.params.id,
-        auth.orgId,
-      ]);
+      const row = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!row) throw notFound("Müqavilə tapılmadı");
       res.json({ contract: row });
     }),
@@ -344,12 +303,9 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(z.object({ status: z.enum(["draft", "pending", "signed"]) }), req.body);
-      const row = await db.one(`SELECT id FROM contracts WHERE id = $1 AND org_id = $2`, [
-        req.params.id,
-        auth.orgId,
-      ]);
+      const row = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!row) throw notFound("Müqavilə tapılmadı");
-      await db.query(`UPDATE contracts SET status = $1 WHERE id = $2`, [body.status, req.params.id]);
+      await db.collection("contracts").updateOne({ id: req.params.id }, { $set: { status: body.status } });
       res.json({ ok: true });
     }),
   );
@@ -358,10 +314,8 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/:id/pdf",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const row = await db.one<{ title: string; number: string; body_md: string; created_at: string }>(
-        `SELECT title, number, body_md, created_at FROM contracts WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const r = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
+      const row = r ? { title: r.title, number: r.number, body_md: r.body_md, created_at: r.created_at } : null;
       if (!row) throw notFound("Müqavilə tapılmadı");
       const pdf = new PdfBuilder();
       pdf.text(row.title, 15, "#111A36");
@@ -388,10 +342,8 @@ export function documentsRoutes(db: Db): Router {
     "/contracts/:id/docx",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const row = await db.one<{ title: string; number: string; body_md: string }>(
-        `SELECT title, number, body_md FROM contracts WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const r2 = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
+      const row = r2 ? { title: r2.title, number: r2.number, body_md: r2.body_md } : null;
       if (!row) throw notFound("Müqavilə tapılmadı");
       const paragraphs: Paragraph[] = [new Paragraph({ text: row.title, heading: HeadingLevel.HEADING_1 })];
       for (const block of row.body_md.split("\n")) {
@@ -422,22 +374,18 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { limit, offset } = pageParams(req);
-      const rows = await db.query(
-        `SELECT id, kind, series, number, issued_at, counterparty_name, counterparty_voen, net_total,
-                vat_total, gross_total, status
-           FROM invoices WHERE org_id = $1 ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
-        [auth.orgId],
-      );
-      const total = await db.one<{ count: number }>(`SELECT COUNT(*) AS count FROM invoices WHERE org_id = $1`, [
-        auth.orgId,
-      ]);
-      const totals = await db.one<{ gross: number | null; vat: number | null }>(
-        `SELECT SUM(gross_total) AS gross, SUM(vat_total) AS vat FROM invoices WHERE org_id = $1`,
-        [auth.orgId],
-      );
+      const allInv = await db.collection<any>("invoices").find({ org_id: auth.orgId });
+      allInv.sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1));
+      const total = allInv.length;
+      const rows = allInv.slice(offset, offset + limit).map((r: any) => ({
+        id: r.id, kind: r.kind, series: r.series, number: r.number, issued_at: r.issued_at,
+        counterparty_name: r.counterparty_name, counterparty_voen: r.counterparty_voen,
+        net_total: r.net_total, vat_total: r.vat_total, gross_total: r.gross_total, status: r.status,
+      }));
+      const totals = { gross: allInv.reduce((a: number, r: any) => a + (r.gross_total ?? 0), 0), vat: allInv.reduce((a: number, r: any) => a + (r.vat_total ?? 0), 0) };
       res.json({
         invoices: rows,
-        total: Number(total?.count ?? 0),
+        total: total,
         totals: { gross: Number(totals?.gross ?? 0), vat: Number(totals?.vat ?? 0) },
         kinds: INVOICE_KINDS,
       });
@@ -478,12 +426,8 @@ export function documentsRoutes(db: Db): Router {
       if (!profile) throw notFound("Biznes profili tapılmadı");
       if (!profile.voen) throw badRequest("Satıcı VÖEN-i profilə daxil edilməlidir");
 
-      const counterparty = body.counterpartyId
-        ? await db.one<{ name: string; voen: string }>(
-            `SELECT name, voen FROM counterparties WHERE id = $1 AND org_id = $2`,
-            [body.counterpartyId, auth.orgId],
-          )
-        : null;
+      const cpDoc = body.counterpartyId ? await db.collection<any>("counterparties").findOne({ id: body.counterpartyId, org_id: auth.orgId }) : null;
+      const counterparty = cpDoc ? { name: cpDoc.name, voen: cpDoc.voen } : null;
       const buyerName = counterparty?.name ?? body.buyerName;
       const buyerVoen = counterparty?.voen ?? body.buyerVoen;
       if (!buyerName) throw badRequest("Alıcının adı göstərilməlidir");
@@ -512,49 +456,42 @@ export function documentsRoutes(db: Db): Router {
       const vatTotal = prepared.reduce((sum, line) => sum + line.vat, 0);
 
       const issuedAt = body.issuedAt ?? todayIso();
-      await db.query(
-        `INSERT INTO invoices (id, org_id, kind, series, number, issued_at, operation_date, counterparty_id,
-            counterparty_name, counterparty_voen, currency, note, net_total, vat_total, gross_total, status, created_by, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'AZN',$11,$12,$13,$14,'draft',$15,$16)`,
-        [
-          invoiceId,
-          auth.orgId,
-          body.kind,
-          series,
-          number,
-          issuedAt,
-          body.operationDate ?? issuedAt,
-          body.counterpartyId ?? null,
-          buyerName,
-          buyerVoen,
-          body.note,
-          netTotal,
-          vatTotal,
-          netTotal + vatTotal,
-          auth.userId,
-          nowIso(),
-        ],
-      );
+      await db.collection("invoices").insertOne({
+        id: invoiceId,
+        org_id: auth.orgId,
+        kind: body.kind,
+        series,
+        number,
+        issued_at: issuedAt,
+        operation_date: body.operationDate ?? issuedAt,
+        counterparty_id: body.counterpartyId ?? null,
+        counterparty_name: buyerName,
+        counterparty_voen: buyerVoen,
+        currency: "AZN",
+        note: body.note,
+        net_total: netTotal,
+        vat_total: vatTotal,
+        gross_total: netTotal + vatTotal,
+        status: "draft",
+        created_by: auth.userId,
+        created_at: nowIso(),
+      });
 
       for (const line of prepared) {
-        await db.query(
-          `INSERT INTO invoice_lines (id, invoice_id, ordinal, description, code, unit, qty, unit_price, net, vat_rate, vat_amount, gross)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-          [
-            randomUUID(),
-            invoiceId,
-            line.ordinal,
-            line.description,
-            line.code,
-            line.unit,
-            line.qty,
-            line.unitPrice,
-            line.net,
-            line.vatRate,
-            line.vat,
-            line.gross,
-          ],
-        );
+        await db.collection("invoice_lines").insertOne({
+          id: randomUUID(),
+          invoice_id: invoiceId,
+          ordinal: line.ordinal,
+          description: line.description,
+          code: line.code,
+          unit: line.unit,
+          qty: line.qty,
+          unit_price: line.unitPrice,
+          net: line.net,
+          vat_rate: line.vatRate,
+          vat_amount: line.vat,
+          gross: line.gross,
+        });
       }
       await audit(db, req, "invoice.create", "invoice", invoiceId, { number, gross: netTotal + vatTotal });
       res.status(201).json({ id: invoiceId, number, netTotal, vatTotal, grossTotal: netTotal + vatTotal });
@@ -565,14 +502,9 @@ export function documentsRoutes(db: Db): Router {
     "/invoices/:id",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const invoice = await db.one(`SELECT * FROM invoices WHERE id = $1 AND org_id = $2`, [
-        req.params.id,
-        auth.orgId,
-      ]);
+      const invoice = await db.collection<any>("invoices").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!invoice) throw notFound("Qaimə tapılmadı");
-      const lines = await db.query(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY ordinal`, [
-        req.params.id,
-      ]);
+      const lines = (await db.collection<any>("invoice_lines").find({ invoice_id: req.params.id })).sort((a: any, b: any) => (a.ordinal - b.ordinal));
       res.json({ invoice, lines, schemaNote: SCHEMA_NOTE });
     }),
   );
@@ -585,12 +517,9 @@ export function documentsRoutes(db: Db): Router {
         z.object({ status: z.enum(["draft", "issued", "confirmed", "cancelled"]) }),
         req.body,
       );
-      const invoice = await db.one<{ id: string }>(`SELECT id FROM invoices WHERE id = $1 AND org_id = $2`, [
-        req.params.id,
-        auth.orgId,
-      ]);
+      const invoice = await db.collection<any>("invoices").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!invoice) throw notFound("Qaimə tapılmadı");
-      await db.query(`UPDATE invoices SET status = $1 WHERE id = $2`, [body.status, invoice.id]);
+      await db.collection("invoices").updateOne({ id: invoice.id }, { $set: { status: body.status } });
       res.json({ ok: true });
     }),
   );
@@ -599,48 +528,20 @@ export function documentsRoutes(db: Db): Router {
     "/invoices/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      const invoice = await db.one<{ status: string }>(
-        `SELECT status FROM invoices WHERE id = $1 AND org_id = $2`,
-        [req.params.id, auth.orgId],
-      );
+      const invoice = await db.collection<any>("invoices").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!invoice) throw notFound("Qaimə tapılmadı");
       if (invoice.status === "issued" || invoice.status === "confirmed") {
         throw badRequest("Verilmiş qaimə silinmir; ləğv əməliyyatından istifadə edin");
       }
-      await db.query(`DELETE FROM invoices WHERE id = $1`, [req.params.id]);
+      await db.collection("invoices").deleteMany({ id: req.params.id });
       res.json({ ok: true });
     }),
   );
 
   async function loadInvoice(orgId: string, id: string) {
-    const invoice = await db.one<{
-      id: string;
-      kind: string;
-      series: string;
-      number: string;
-      issued_at: string;
-      operation_date: string;
-      counterparty_name: string;
-      counterparty_voen: string;
-      currency: string;
-      note: string;
-      net_total: number;
-      vat_total: number;
-      gross_total: number;
-    }>(`SELECT * FROM invoices WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    const invoice = await db.collection<any>("invoices").findOne({ id, org_id: orgId });
     if (!invoice) throw notFound("Qaimə tapılmadı");
-    const lines = await db.query<{
-      ordinal: number;
-      description: string;
-      code: string;
-      unit: string;
-      qty: number;
-      unit_price: number;
-      net: number;
-      vat_rate: number;
-      vat_amount: number;
-      gross: number;
-    }>(`SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY ordinal`, [id]);
+    const lines = (await db.collection<any>("invoice_lines").find({ invoice_id: id })).sort((a: any, b: any) => a.ordinal - b.ordinal);
     const profile = await getProfile(db, orgId);
     if (!profile) throw notFound("Biznes profili tapılmadı");
     return { invoice, lines, profile };
@@ -687,7 +588,7 @@ export function documentsRoutes(db: Db): Router {
 
       const xml = buildInvoiceXml(input);
       const filename = invoiceXmlFilename(invoice);
-      await db.query(`UPDATE invoices SET xml = $1 WHERE id = $2`, [xml, invoice.id]);
+      await db.collection("invoices").updateOne({ id: invoice.id }, { $set: { xml } });
       await audit(db, req, "invoice.xml", "invoice", invoice.id, { filename });
       res.setHeader("content-type", "application/xml; charset=utf-8");
       res.setHeader("content-disposition", `attachment; filename="${filename}"`);
@@ -737,21 +638,20 @@ export function documentsRoutes(db: Db): Router {
 }
 
 export async function seedContractTemplates(db: Db): Promise<void> {
+  const variables = JSON.stringify(await getReference(db, "contract_variables"));
   for (const template of DEFAULT_TEMPLATES) {
-    const existing = await db.one(`SELECT id FROM contract_templates WHERE code = $1`, [template.code]);
+    const existing = await db.collection<any>("contract_templates").findOne({ code: template.code });
     if (existing) continue;
-    await db.query(
-      `INSERT INTO contract_templates (id, code, name, body_md, variables, status, version, legal_ref, updated_at)
-       VALUES ($1,$2,$3,$4,$5,'approved',1,$6,$7)`,
-      [
-        randomUUID(),
-        template.code,
-        template.name,
-        template.body,
-        JSON.stringify(CONTRACT_VARIABLES),
-        template.legalRef,
-        nowIso(),
-      ],
-    );
+    await db.collection("contract_templates").insertOne({
+      id: randomUUID(),
+      code: template.code,
+      name: template.name,
+      body_md: template.body,
+      variables,
+      status: "approved",
+      version: 1,
+      legal_ref: template.legalRef,
+      updated_at: nowIso(),
+    });
   }
 }

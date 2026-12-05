@@ -1,12 +1,20 @@
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
 import { Badge, Button, Card, PageHeader } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { ErrorNote, Input, Notice, TextArea } from "../components/ui/State";
 import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { refLabels, refList, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 export default function Settings() {
   const { user, org, role, logout } = useAuth();
+  const reference = useReference();
+  const orgRoles = refOptions(reference.data?.groups, "org_roles");
+  const roleLabel = refLabels(orgRoles);
+  const roleTone = refTones(orgRoles);
+  const privacyNotes = refList<{ value: string; label: string }>(reference.data?.groups, "privacy_notes");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
@@ -53,6 +61,7 @@ export default function Settings() {
       <PageHeader title="Tənzimləmələr" subtitle="Hesab, məlumatların idarəsi və uyğunluq (998-IIIQ)." />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -74,7 +83,7 @@ export default function Settings() {
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted">Rol</dt>
               <dd>
-                <Badge tone="blue">{role}</Badge>
+                <Badge tone={(roleTone[role] as Tone) ?? "blue"}>{roleLabel[role] ?? role}</Badge>
               </dd>
             </div>
           </dl>
@@ -131,10 +140,9 @@ export default function Settings() {
       <Card>
         <h2 className="text-xl font-semibold">Məxfilik və razılıq</h2>
         <ul className="mt-3 space-y-2 text-sm text-muted">
-          <li>• Qeydiyyatda fərdi məlumatların işlənməsinə razılıq alınır və `consents` cədvəlində saxlanılır.</li>
-          <li>• AI modelinə yalnız rəqəmsal göstəricilər və seçilmiş sənəd parçaları göndərilir; xarici model üçün razılıq tələb olunur.</li>
-          <li>• Sorğular 7 iş günü ərzində cavablandırılır; məlumatların xaricə ötürülməsi məhdudlaşdırılır.</li>
-          <li>• Bütün əməliyyatlar audit jurnalında qeyd olunur.</li>
+          {privacyNotes.map((note) => (
+            <li key={note.value}>• {note.label}</li>
+          ))}
         </ul>
       </Card>
     </>

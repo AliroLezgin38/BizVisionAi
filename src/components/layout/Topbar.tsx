@@ -1,13 +1,34 @@
+import { useEffect, useState } from "react";
 import { Bell, Menu, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
-import { useAsync } from "../../lib/format";
 import { api } from "../../lib/api";
+
+interface NotificationItem {
+  read_at: string | null;
+}
 
 export function Topbar({ title, onMenu }: { title: string; onMenu: () => void }) {
   const { user, org } = useAuth();
-  const { data } = useAsync(() => api.get<{ notifications: { read_at: string | null }[] }>("/notifications"), []);
-  const unread = (data?.notifications ?? []).filter((item) => !item.read_at).length;
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ notifications: NotificationItem[] }>("/notifications")
+      .then((data) => {
+        if (!active) return;
+        const count = (data?.notifications ?? []).filter((item) => !item.read_at).length;
+        setUnread(count);
+      })
+      .catch(() => {
+        if (active) setUnread(0);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const initials = (user?.full_name ?? "BV")
     .split(" ")
     .map((part) => part.charAt(0))

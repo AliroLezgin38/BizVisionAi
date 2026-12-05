@@ -25,12 +25,6 @@ interface AiStatus {
   dataResidencyNote: string;
 }
 
-const SUGGESTIONS = [
-  "Bu ay ən çox gəlir gətirən məhsullar hansılardır?",
-  "Vergi öhdəliklərim nə qədərdir və nə vaxt ödənilməlidir?",
-  "Marjamı necə artıra bilərəm?",
-  "Hansı məhsulda stok riski var?",
-];
 
 export default function AICopilot() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -42,6 +36,7 @@ export default function AICopilot() {
 
   const status = useAsync(() => api.get<AiStatus>("/ai/status"), []);
   const documents = useAsync(() => api.get<{ documents: { id: string; title: string; source: string; category: string; chunks: number }[] }>("/ai/documents"), []);
+  const suggestions = useAsync(() => api.get<{ suggestions: string[] }>("/ai/suggestions"), []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -95,7 +90,7 @@ export default function AICopilot() {
                   <div className="mt-1 text-sm text-muted">Cavablar sizin real göstəricilərinizə əsaslanır.</div>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
-                  {SUGGESTIONS.map((item) => (
+                  {(suggestions.data?.suggestions ?? []).map((item) => (
                     <button
                       key={item}
                       onClick={() => void send(item)}

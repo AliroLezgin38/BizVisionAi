@@ -123,6 +123,11 @@ export function Select({
         onChange={(event) => onChange(event.target.value)}
         className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm outline-none focus:border-brand"
       >
+        {options.length === 0 && (
+          <option value="" disabled>
+            Yüklənir…
+          </option>
+        )}
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}

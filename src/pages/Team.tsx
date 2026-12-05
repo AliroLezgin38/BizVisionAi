@@ -1,9 +1,13 @@
 import { useState } from "react";
 import { Trash2, UserPlus } from "lucide-react";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refLabels, refList, refOptions, refTones, useReference } from "../lib/reference";
+import type { RolePermission } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 import { useAuth } from "../lib/auth";
 
 interface Member {
@@ -15,9 +19,6 @@ interface Member {
   full_name: string;
 }
 
-const ROLES: Record<string, string> = { owner: "Sahib", accountant: "Mühasib", viewer: "İzləyici", admin: "Platforma admini" };
-const roleTone: Record<string, "blue" | "green" | "gray"> = { owner: "blue", accountant: "green", viewer: "gray", admin: "blue" };
-
 export default function Team() {
   const { role } = useAuth();
   const [showForm, setShowForm] = useState(false);
@@ -26,6 +27,12 @@ export default function Team() {
   const [form, setForm] = useState({ email: "", fullName: "", password: "", role: "viewer" });
 
   const members = useAsync(() => api.get<{ members: Member[] }>("/team"), []);
+  const reference = useReference();
+  const orgRoles = refOptions(reference.data?.groups, "org_roles");
+  const roles = refLabels(orgRoles);
+  const roleTone = refTones(orgRoles);
+  const assignableRoles = refOptions(reference.data?.groups, "assignable_roles");
+  const rolePermissions = refList<RolePermission>(reference.data?.groups, "role_permissions");
   const canManage = role === "owner";
 
   async function invite(event: React.FormEvent) {
@@ -79,6 +86,7 @@ export default function Team() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       <Card>
         <div className="flex items-center justify-between">
@@ -101,11 +109,14 @@ export default function Team() {
                         onChange={(event) => void changeRole(member.id, event.target.value)}
                         className="rounded-lg border border-line px-2 py-1 text-xs"
                       >
-                        <option value="accountant">Mühasib</option>
-                        <option value="viewer">İzləyici</option>
+                        {assignableRoles.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
                       </select>
                     ) : (
-                      <Badge tone={roleTone[member.role] ?? "gray"}>{ROLES[member.role] ?? member.role}</Badge>
+                      <Badge tone={(roleTone[member.role] as Tone) ?? "gray"}>{roles[member.role] ?? member.role}</Badge>
                     )}
                   </td>
                   <td className="text-muted">{formatDate(member.created_at.slice(0, 10))}</td>
@@ -127,31 +138,15 @@ export default function Team() {
 
       <Card>
         <h2 className="text-lg font-semibold">İcazələr</h2>
-        <Table head={["Əməliyyat", "Sahib", "Mühasib", "İzləyici"]}>
-          <tr>
-            <td>Hesablamalar və hesabatlar</td>
-            <td>✓</td>
-            <td>✓</td>
-            <td>✓</td>
-          </tr>
-          <tr>
-            <td>Satış/qaimə/müqavilə yaratmaq</td>
-            <td>✓</td>
-            <td>✓</td>
-            <td>—</td>
-          </tr>
-          <tr>
-            <td>Komanda və abunəlik idarəetməsi</td>
-            <td>✓</td>
-            <td>—</td>
-            <td>—</td>
-          </tr>
-          <tr>
-            <td>Məlumat ixracı / hesabın silinməsi</td>
-            <td>✓</td>
-            <td>—</td>
-            <td>—</td>
-          </tr>
+        <Table head={["Əməliyyat", ...orgRoles.map((roleOption) => roleOption.label)]}>
+          {rolePermissions.map((row) => (
+            <tr key={row.action}>
+              <td>{row.action}</td>
+              {orgRoles.map((roleOption) => (
+                <td key={roleOption.value}>{row[roleOption.value as keyof RolePermission] ? "✓" : "—"}</td>
+              ))}
+            </tr>
+          ))}
         </Table>
       </Card>
 
@@ -166,10 +161,7 @@ export default function Team() {
               label="Rol"
               value={form.role}
               onChange={(v) => setForm({ ...form, role: v })}
-              options={[
-                { value: "viewer", label: "İzləyici" },
-                { value: "accountant", label: "Mühasib" },
-              ]}
+              options={assignableRoles}
             />
             <div className="flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>

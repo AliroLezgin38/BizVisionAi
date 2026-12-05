@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Eye } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { azn, formatDate, formatMonth, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface ObligationRow {
   id: string;
@@ -50,19 +53,6 @@ interface MonthsData {
   };
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  rate: "Dərəcə (%)",
-  netSales: "Xalis satış (baza)",
-  outputVat: "Çıxış ƏDV",
-  turnover: "Dövriyyə (baza)",
-  revenue: "Gəlir (baza)",
-  expenses: "Xərclər",
-  payrollEstimate: "Əməkhaqqı fondu (təxmin)",
-  taxableProfit: "Vergiyə cəlb olunan mənfəət",
-  employees: "İşçi sayı",
-  gross: "Aylıq əməkhaqqı fondu",
-};
-
 const MONEY_FIELDS = new Set([
   "netSales",
   "outputVat",
@@ -74,22 +64,17 @@ const MONEY_FIELDS = new Set([
   "gross",
 ]);
 
-const PAYROLL_LABELS: Record<string, string> = {
-  gross: "Əməkhaqqı (brutto)",
-  incomeTax: "Gəlir vergisi",
-  socialEmployee: "Sosial sığorta (işçi)",
-  socialEmployer: "Sosial sığorta (işəgötürən)",
-  unemployment: "İşsizlik sığortası",
-  health: "Tibbi sığorta",
-};
-
-function computedLines(computed: Record<string, unknown> | null): { label: string; value: string }[] {
+function computedLines(
+  computed: Record<string, unknown> | null,
+  fieldLabels: Record<string, string>,
+  payrollLabels: Record<string, string>,
+): { label: string; value: string }[] {
   if (!computed) return [];
   const lines: { label: string; value: string }[] = [];
   for (const [key, raw] of Object.entries(computed)) {
     if (key === "legalRef" || key === "note" || key === "breakdown") continue;
     if (typeof raw === "number") {
-      const label = FIELD_LABELS[key] ?? key;
+      const label = fieldLabels[key] ?? key;
       lines.push({
         label,
         value: key === "rate" || key === "employees" ? String(raw) : MONEY_FIELDS.has(key) ? azn(raw) : String(raw),
@@ -100,13 +85,19 @@ function computedLines(computed: Record<string, unknown> | null): { label: strin
   if (breakdown && typeof breakdown === "object") {
     for (const [key, raw] of Object.entries(breakdown as Record<string, unknown>)) {
       if (typeof raw !== "number") continue;
-      lines.push({ label: PAYROLL_LABELS[key] ?? key, value: azn(raw) });
+      lines.push({ label: payrollLabels[key] ?? key, value: azn(raw) });
     }
   }
   return lines;
 }
 
 function MonthDetails({ month, onClose }: { month: MonthRow; onClose: () => void }) {
+  const reference = useReference();
+  const fieldLabels = refLabels(refOptions(reference.data?.groups, "tax_field_labels"));
+  const payrollLabels = refLabels(refOptions(reference.data?.groups, "tax_payroll_labels"));
+  const obligationStatuses = refOptions(reference.data?.groups, "obligation_statuses");
+  const obligationLabel = refLabels(obligationStatuses);
+  const obligationTone = refTones(obligationStatuses);
   return (
     <Modal title={`${month.label} — vergi hesablaması`} onClose={onClose} wide>
       <div className="space-y-4">
@@ -141,14 +132,14 @@ function MonthDetails({ month, onClose }: { month: MonthRow; onClose: () => void
                 </div>
                 <div className="text-right">
                   <div className="font-semibold">{azn(row.amountDue)}</div>
-                  <Badge tone={row.status === "paid" ? "green" : row.status === "overdue" ? "amber" : "blue"}>
-                    {row.status === "paid" ? "Ödənilib" : row.status === "overdue" ? "Gecikmiş" : "Gözləyir"}
+                  <Badge tone={(obligationTone[row.status] as Tone) ?? "gray"}>
+                    {obligationLabel[row.status] ?? row.status}
                   </Badge>
                 </div>
               </div>
-              {computedLines(row.computed).length > 0 && (
+              {computedLines(row.computed, fieldLabels, payrollLabels).length > 0 && (
                 <div className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
-                  {computedLines(row.computed).map((line) => (
+                  {computedLines(row.computed, fieldLabels, payrollLabels).map((line) => (
                     <div key={line.label} className="flex justify-between gap-4">
                       <span className="text-muted">{line.label}</span>
                       <span className="font-medium">{line.value}</span>
@@ -189,6 +180,7 @@ export default function TaxMonths() {
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [selected, setSelected] = useState<MonthRow | null>(null);
   const data = useAsync(() => api.get<MonthsData>(`/tax/months?year=${year}`), [year]);
+  const reference = useReference();
 
   const summary = data.data?.summary;
 
@@ -218,6 +210,7 @@ export default function TaxMonths() {
       />
 
       {data.error && <ErrorNote message={data.error} />}
+      <ReferenceNotice error={reference.error} />
 
       {data.loading ? (
         <Loading />

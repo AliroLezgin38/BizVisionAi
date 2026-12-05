@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Db } from "../db/client.js";
 import { addDays, addMonths, todayIso } from "./dates.js";
 import { pct } from "./money.js";
@@ -43,29 +44,17 @@ export async function inventoryOverview(db: Db, orgId: string) {
   const from30 = addDays(today, -29);
   const from90 = addDays(today, -89);
 
-  const products = await db.query<{
-    id: string;
-    sku: string;
-    name: string;
-    category: string | null;
-    brand: string | null;
-    unit: string | null;
-    cost_price: number;
-    sale_price: number;
-    stock_qty: number;
-    min_stock: number;
-  }>(
-    `SELECT id, sku, name, category, brand, unit, cost_price, sale_price, stock_qty, min_stock
-       FROM products WHERE org_id = $1 ORDER BY name ASC`,
-    [orgId],
-  );
+  const productsRaw = await db.collection<any>("products").find({ org_id: orgId });
+  productsRaw.sort((a, b) => (a.name < b.name ? -1 : 1));
+  const products = productsRaw.map((p: any) => ({
+    id: p.id, sku: p.sku, name: p.name, category: p.category, brand: p.brand, unit: p.unit,
+    cost_price: p.cost_price, sale_price: p.sale_price, stock_qty: p.stock_qty, min_stock: p.min_stock,
+  }));
 
-  const sales = await db.query<{ product_id: string; occurred_on: string; qty: number; amount: number }>(
-    `SELECT product_id, occurred_on, qty, amount
-       FROM sales
-      WHERE org_id = $1 AND status <> 'cancelled' AND product_id IS NOT NULL`,
-    [orgId],
-  );
+  const salesRaw = await db.collection<any>("sales").find({ org_id: orgId });
+  const sales = salesRaw
+    .filter((s: any) => s.status !== "cancelled" && s.product_id)
+    .map((s: any) => ({ product_id: s.product_id, occurred_on: s.occurred_on, qty: s.qty, amount: s.amount }));
 
   type Acc = {
     qty: number;
@@ -150,41 +139,22 @@ export async function inventoryOverview(db: Db, orgId: string) {
 
 /** Full sales history and breakdown for one product of the organisation. */
 export async function productSalesStats(db: Db, orgId: string, productId: string, months = 12) {
-  const product = await db.one<{
-    id: string;
-    sku: string;
-    name: string;
-    category: string | null;
-    brand: string | null;
-    unit: string | null;
-    cost_price: number;
-    sale_price: number;
-    stock_qty: number;
-    min_stock: number;
-  }>(
-    `SELECT id, sku, name, category, brand, unit, cost_price, sale_price, stock_qty, min_stock
-       FROM products WHERE id = $1 AND org_id = $2`,
-    [productId, orgId],
-  );
-  if (!product) return null;
+  const productRaw = await db.collection<any>("products").findOne({ id: productId, org_id: orgId });
+  if (!productRaw) return null;
+  const product = {
+    id: productRaw.id, sku: productRaw.sku, name: productRaw.name, category: productRaw.category,
+    brand: productRaw.brand, unit: productRaw.unit, cost_price: productRaw.cost_price,
+    sale_price: productRaw.sale_price, stock_qty: productRaw.stock_qty, min_stock: productRaw.min_stock,
+  };
 
-  const sales = await db.query<{
-    id: string;
-    occurred_on: string;
-    customer_name: string;
-    qty: number;
-    unit_price: number;
-    amount: number;
-    vat_amount: number;
-    channel: string;
-    status: string;
-  }>(
-    `SELECT id, occurred_on, customer_name, qty, unit_price, amount, vat_amount, channel, status
-       FROM sales
-      WHERE org_id = $1 AND product_id = $2 AND status <> 'cancelled'
-      ORDER BY occurred_on ASC, created_at ASC`,
-    [orgId, productId],
-  );
+  const salesRaw = await db.collection<any>("sales").find({ org_id: orgId, product_id: productId });
+  const sales = salesRaw
+    .filter((s: any) => s.status !== "cancelled")
+    .sort((a: any, b: any) => (a.occurred_on < b.occurred_on ? -1 : a.occurred_on > b.occurred_on ? 1 : (a.created_at < b.created_at ? -1 : 1)))
+    .map((s: any) => ({
+      id: s.id, occurred_on: s.occurred_on, customer_name: s.customer_name, qty: s.qty,
+      unit_price: s.unit_price, amount: s.amount, vat_amount: s.vat_amount, channel: s.channel, status: s.status,
+    }));
 
   const today = todayIso();
   const from30 = addDays(today, -29);

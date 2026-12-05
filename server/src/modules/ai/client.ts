@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { env, isAiConfigured } from "../../env.js";
+import { env, isAiConfigured, isEmbedConfigured } from "../../env.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -60,15 +60,15 @@ export function cosine(a: number[], b: number[]): number {
   return dot / (Math.sqrt(na) * Math.sqrt(nb));
 }
 
-async function request<T>(path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
+async function request<T>(baseUrl: string, apiKey: string, path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${env.ai.baseUrl}${path}`, {
+    const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${env.ai.apiKey}`,
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
       signal: controller.signal,
@@ -83,15 +83,27 @@ async function request<T>(path: string, body: unknown, timeoutMs = 45_000): Prom
   }
 }
 
+/**
+ * Set when the provider rejects /embeddings (chat-only providers such as Groq
+ * do). Further calls use local vectors instead of repeating a failed request.
+ */
+let embeddingsUnsupported = false;
+
+export function embeddingsAvailable(): boolean {
+  return isEmbedConfigured && !embeddingsUnsupported;
+}
+
 export async function embed(texts: string[]): Promise<number[][]> {
-  if (!isAiConfigured) return texts.map((text) => localEmbedding(text));
+  if (!isEmbedConfigured || embeddingsUnsupported) return texts.map((text) => localEmbedding(text));
   try {
-    const data = await request<{ data: { embedding: number[] }[] }>("/embeddings", {
+    const data = await request<{ data: { embedding: number[] }[] }>(env.ai.embedBaseUrl, env.ai.embedApiKey, "/embeddings", {
       model: env.ai.embedModel,
       input: texts,
     });
     return data.data.map((item) => item.embedding);
-  } catch {
+  } catch (error) {
+    // Only a definitive 4xx means the model cannot embed; transient failures retry next time.
+    if (error instanceof Error && /^AI API 4\d\d/.test(error.message)) embeddingsUnsupported = true;
     return texts.map((text) => localEmbedding(text));
   }
 }
@@ -100,7 +112,7 @@ export async function chat(messages: ChatMessage[], temperature = 0.2): Promise<
   if (!isAiConfigured) {
     return { content: "", model: "unconfigured", configured: false };
   }
-  const data = await request<{ choices: { message: { content: string } }[]; model: string }>("/chat/completions", {
+  const data = await request<{ choices: { message: { content: string } }[]; model: string }>(env.ai.baseUrl, env.ai.apiKey, "/chat/completions", {
     model: env.ai.chatModel,
     messages,
     temperature,

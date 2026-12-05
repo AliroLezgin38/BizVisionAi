@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
 import { Badge, Button, Card, PageHeader } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Notification {
   id: string;
@@ -14,15 +17,13 @@ interface Notification {
   read_at: string | null;
 }
 
-const KIND: Record<string, { label: string; tone: "blue" | "amber" | "green" | "gray" }> = {
-  reminder: { label: "Xatırlatma", tone: "amber" },
-  success: { label: "Uğur", tone: "green" },
-  info: { label: "Məlumat", tone: "blue" },
-};
-
 export default function Notifications() {
   const [error, setError] = useState<string | null>(null);
   const list = useAsync(() => api.get<{ notifications: Notification[] }>("/notifications"), []);
+  const reference = useReference();
+  const notificationKinds = refOptions(reference.data?.groups, "notification_kinds");
+  const kindLabel = refLabels(notificationKinds);
+  const kindTone = refTones(notificationKinds);
 
   async function markRead(id: string) {
     await api.patch(`/notifications/${id}`, {});
@@ -57,6 +58,7 @@ export default function Notifications() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       <Card>
         <div className="flex items-center gap-2">
@@ -80,7 +82,7 @@ export default function Notifications() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{item.title}</span>
-                      <Badge tone={KIND[item.kind]?.tone ?? "gray"}>{KIND[item.kind]?.label ?? item.kind}</Badge>
+                      <Badge tone={(kindTone[item.kind] as Tone) ?? "gray"}>{kindLabel[item.kind] ?? item.kind}</Badge>
                     </div>
                     <div className="mt-1 text-sm text-muted">{item.body}</div>
                     <div className="mt-1 text-xs text-muted">{formatDate(item.created_at.slice(0, 10))}</div>

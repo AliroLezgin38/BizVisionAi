@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Check, RefreshCw, Sparkles, X } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Recommendation {
   id: string;
@@ -19,19 +22,16 @@ interface Recommendation {
   created_at: string;
 }
 
-const KIND: Record<string, { label: string; tone: "blue" | "purple" | "amber" | "green" }> = {
-  stock: { label: "Stok", tone: "blue" },
-  price: { label: "Qiymət", tone: "purple" },
-  supplier: { label: "Tədarükçü", tone: "amber" },
-  product: { label: "Yeni məhsul", tone: "green" },
-};
-
 export default function StockPricing() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [explain, setExplain] = useState<{ title: string; text: string; configured: boolean } | null>(null);
 
   const list = useAsync(() => api.get<{ recommendations: Recommendation[] }>("/recommendations"), []);
+  const reference = useReference();
+  const recommendationKinds = refOptions(reference.data?.groups, "recommendation_kinds");
+  const kindLabel = refLabels(recommendationKinds);
+  const kindTone = refTones(recommendationKinds);
 
   async function generate() {
     setBusy(true);
@@ -77,6 +77,7 @@ export default function StockPricing() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="Aktiv tövsiyə" value={String(open.length)} note="baxılmayıb" />
@@ -96,7 +97,7 @@ export default function StockPricing() {
           {open.map((row) => (
             <Card key={row.id}>
               <div className="flex items-start justify-between gap-3">
-                <Badge tone={KIND[row.kind]?.tone ?? "gray"}>{KIND[row.kind]?.label ?? row.kind}</Badge>
+                <Badge tone={(kindTone[row.kind] as Tone) ?? "gray"}>{kindLabel[row.kind] ?? row.kind}</Badge>
                 <span className="text-xs text-muted">bal {row.score} · {formatDate(row.created_at.slice(0, 10))}</span>
               </div>
               <h3 className="mt-3 text-lg font-semibold">{row.title}</h3>

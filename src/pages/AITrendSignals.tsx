@@ -4,6 +4,8 @@ import { AICard, Badge, Button, Card, PageHeader, StatCard, Table } from "../com
 import { Empty, ErrorNote, Input, Loading, Modal, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
 import { formatDate, useAsync } from "../lib/format";
+import { refLabels, refOptions, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Signal {
   id: string;
@@ -31,8 +33,6 @@ const directionIcon = {
   flat: <Minus size={16} className="text-muted" />,
 };
 
-const directionLabel = { up: "Yüksəlir", down: "Azalır", flat: "Sabit" };
-
 export default function AITrendSignals() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +42,9 @@ export default function AITrendSignals() {
 
   const signals = useAsync(() => api.get<{ signals: Signal[]; provider: string }>("/trends/signals"), []);
   const status = useAsync(() => api.get<AiStatus>("/ai/status"), []);
+  const reference = useReference();
+  const trendDirections = refOptions(reference.data?.groups, "trend_directions");
+  const directionLabel = refLabels(trendDirections);
 
   async function refresh() {
     setBusy(true);
@@ -101,6 +104,7 @@ export default function AITrendSignals() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -168,9 +172,12 @@ export default function AITrendSignals() {
                   value={manual.direction}
                   onChange={(e) => setManual({ ...manual, direction: e.target.value })}
                 >
-                  <option value="up">Yüksəlir</option>
-                  <option value="down">Azalır</option>
-                  <option value="flat">Sabit</option>
+                  {trendDirections.length === 0 && <option value="">Yüklənir…</option>}
+                  {trendDirections.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <Input label="Bal (0–100)" type="number" min={0} value={manual.score} onChange={(v) => setManual({ ...manual, score: v })} />

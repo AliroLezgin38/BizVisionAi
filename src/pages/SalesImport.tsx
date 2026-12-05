@@ -3,6 +3,9 @@ import { Download, Trash2, Upload } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table, Tabs } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
+import type { Tone } from "../components/ui";
 import { azn, formatDate, fromInput, todayIso, useAsync } from "../lib/format";
 
 interface Sale {
@@ -35,8 +38,6 @@ interface Expense {
   amount: number;
 }
 
-const statusLabel: Record<string, string> = { paid: "Ödənilib", pending: "Gözləyir", cancelled: "Ləğv" };
-
 export default function SalesImport() {
   const [tab, setTab] = useState(0);
   const [search, setSearch] = useState("");
@@ -50,6 +51,11 @@ export default function SalesImport() {
   const sales = useAsync(() => api.get<{ sales: Sale[]; total: number }>(`/sales?limit=50&search=${encodeURIComponent(search)}`), [search]);
   const imports = useAsync(() => api.get<{ imports: ImportRow[] }>("/imports"), []);
   const expenses = useAsync(() => api.get<{ expenses: Expense[] }>("/expenses"), []);
+  const reference = useReference();
+  const vatRates = refOptions(reference.data?.groups, "vat_rates");
+  const saleStatuses = refOptions(reference.data?.groups, "sale_statuses");
+  const statusLabel = refLabels(saleStatuses);
+  const statusTone = refTones(saleStatuses);
 
   const [saleForm, setSaleForm] = useState({
     occurredOn: todayIso(),
@@ -144,6 +150,7 @@ export default function SalesImport() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -170,7 +177,7 @@ export default function SalesImport() {
                     <td>{Number(sale.qty)}</td>
                     <td className="whitespace-nowrap">{azn(sale.amount)}</td>
                     <td>
-                      <Badge tone={sale.status === "paid" ? "green" : sale.status === "cancelled" ? "gray" : "amber"}>
+                      <Badge tone={(statusTone[sale.status] as Tone) ?? "gray"}>
                         {statusLabel[sale.status] ?? sale.status}
                       </Badge>
                     </td>
@@ -275,21 +282,13 @@ export default function SalesImport() {
                 label="ƏDV"
                 value={saleForm.vatRate}
                 onChange={(v) => setSaleForm({ ...saleForm, vatRate: v })}
-                options={[
-                  { value: "18", label: "18%" },
-                  { value: "8", label: "8%" },
-                  { value: "0", label: "0% / azad" },
-                ]}
+                options={vatRates}
               />
               <Select
                 label="Status"
                 value={saleForm.status}
                 onChange={(v) => setSaleForm({ ...saleForm, status: v })}
-                options={[
-                  { value: "paid", label: "Ödənilib" },
-                  { value: "pending", label: "Gözləyir" },
-                  { value: "cancelled", label: "Ləğv" },
-                ]}
+                options={saleStatuses}
               />
             </div>
             <div className="flex justify-end gap-3">

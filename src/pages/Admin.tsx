@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Check, ShieldAlert } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
+import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
 import { useAsync } from "../lib/format";
+import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
+import { ReferenceNotice } from "../components/ReferenceNotice";
 
 interface Rule {
   id: string;
@@ -37,6 +40,10 @@ export default function Admin() {
 
   const overview = useAsync(() => api.get<Overview>("/admin/overview"), []);
   const pending = useAsync(() => api.get<{ rules: Rule[]; templates: Template[] }>("/admin/pending"), []);
+  const reference = useReference();
+  const templateStatuses = refOptions(reference.data?.groups, "template_statuses");
+  const statusLabel = refLabels(templateStatuses);
+  const statusTone = refTones(templateStatuses);
 
   async function approve(kind: "rule" | "template", id: string) {
     setError(null);
@@ -61,6 +68,7 @@ export default function Admin() {
       />
 
       {error && <ErrorNote message={error} />}
+      <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
       {overview.error ? (
@@ -149,7 +157,7 @@ export default function Admin() {
                         <td>{rule.name}</td>
                         <td>v{rule.version}</td>
                         <td>
-                          <Badge tone={rule.status === "approved" ? "green" : "amber"}>{rule.status}</Badge>
+                          <Badge tone={(statusTone[rule.status] as Tone) ?? "gray"}>{statusLabel[rule.status] ?? rule.status}</Badge>
                         </td>
                       </tr>
                     ))}
@@ -167,7 +175,7 @@ export default function Admin() {
                         <td>{template.name}</td>
                         <td>v{template.version}</td>
                         <td>
-                          <Badge tone={template.status === "approved" ? "green" : "amber"}>{template.status}</Badge>
+                          <Badge tone={(statusTone[template.status] as Tone) ?? "gray"}>{statusLabel[template.status] ?? template.status}</Badge>
                         </td>
                       </tr>
                     ))}

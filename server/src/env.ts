@@ -1,4 +1,12 @@
-import "dotenv/config";
+import { config as loadEnv } from "dotenv";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Load server/.env regardless of the working directory the process was started
+// from (src/env.ts and dist/env.js both sit one level below the server root),
+// then fall back to a .env in the current directory without overriding it.
+loadEnv({ path: resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env") });
+loadEnv();
 
 function bool(value: string | undefined, fallback = false): boolean {
   if (value === undefined || value === "") return fallback;
@@ -16,13 +24,16 @@ export const env = {
   appOrigin: process.env.APP_ORIGIN ?? "http://localhost:5173",
   authSecret: process.env.AUTH_SECRET ?? "dev-only-insecure-secret-change-me-please",
   cookieSecure: bool(process.env.COOKIE_SECURE, false),
-  databaseUrl: process.env.DATABASE_URL?.trim() ?? "",
   mongoUri: process.env.MONGODB_URI?.trim() ?? "",
   mongoDb: process.env.MONGODB_DB?.trim() || "bizvision",
   ai: {
     baseUrl: (process.env.AI_BASE_URL ?? "").replace(/\/+$/, ""),
     apiKey: process.env.AI_API_KEY ?? "",
     chatModel: process.env.AI_CHAT_MODEL ?? "gpt-4o-mini",
+    // Chat and embeddings can live on different providers (e.g. Groq for chat,
+    // Google Gemini for embeddings); both default to the main AI settings.
+    embedBaseUrl: (process.env.AI_EMBED_BASE_URL?.trim() || process.env.AI_BASE_URL || "").replace(/\/+$/, ""),
+    embedApiKey: process.env.AI_EMBED_API_KEY?.trim() || process.env.AI_API_KEY || "",
     embedModel: process.env.AI_EMBED_MODEL ?? "text-embedding-3-small",
   },
   trend: {
@@ -41,5 +52,6 @@ export const env = {
 };
 
 export const isAiConfigured = Boolean(env.ai.baseUrl && env.ai.apiKey);
+export const isEmbedConfigured = Boolean(env.ai.embedBaseUrl && env.ai.embedApiKey);
 export const isBillingConfigured = Boolean(env.epoint.publicKey && env.epoint.privateKey);
 export const isMailConfigured = Boolean(env.smtpUrl);
