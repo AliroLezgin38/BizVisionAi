@@ -5,6 +5,14 @@
 @layer base {
   html { -webkit-text-size-adjust: 100%; }
   body { @apply bg-surface font-sans text-ink antialiased; margin: 0; }
+  /* Grid elementləri məzmuna görə genişlənməsin: daxildəki geniş cədvəllər
+     səhifəni yox, öz konteynerini sürüşdürsün (mobil görünüş). */
+  .grid > * { min-width: 0; }
+
+  /* iOS Safari 16px-dən kiçik şriftli sahəyə toxunanda səhifəni böyüdür. */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+  }
 }
 
 /* ---------- Scrollbar (WebKit: Chrome, Edge, Safari) ---------- */

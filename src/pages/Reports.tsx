@@ -68,7 +68,7 @@ export default function Reports() {
           </div>
 
           <Card>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-semibold">{formatMonth(data.month)} məhsul nəticələri</h2>
               <Badge tone="gray">{formatDate(data.period.start)} – {formatDate(data.period.end)}</Badge>
             </div>

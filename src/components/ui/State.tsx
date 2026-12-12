@@ -52,9 +52,9 @@ export function Modal({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/50 p-4 sm:p-8">
-      <div className={cx("w-full rounded-2xl bg-white p-6 shadow-xl", wide ? "max-w-3xl" : "max-w-lg")}>
+      <div className={cx("w-full rounded-2xl bg-white p-5 shadow-xl sm:p-6", wide ? "max-w-3xl" : "max-w-lg")}>
         <div className="mb-5 flex items-center justify-between gap-4">
-          <h3 className="text-xl font-semibold">{title}</h3>
+          <h3 className="min-w-0 text-lg font-semibold sm:text-xl">{title}</h3>
           <button onClick={onClose} className="rounded-lg p-2 text-muted hover:bg-surface" aria-label="Bağla">
             <X size={20} />
           </button>
