@@ -1,12 +1,12 @@
 import { NavLink } from "react-router-dom";
-import { ArrowRight, LogOut, Sparkles, X } from "lucide-react";
+import { LogOut, X } from "lucide-react";
 import { cx } from "../../lib/utils";
 import { useAuth } from "../../lib/auth";
 import { navGroups, navItems } from "./navItems";
 import { Logo } from "./Logo";
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { user, org, subscription, platformAdmin, logout } = useAuth();
+  const { user, platformAdmin, logout } = useAuth();
   const initials = (user?.full_name ?? "BV")
     .split(" ")
     .map((part) => part.charAt(0))
@@ -63,20 +63,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           })}
         </nav>
 
-        <div className="mt-4 rounded-2xl bg-navy-soft p-4">
-          <div className="flex items-center gap-2 text-sm text-slate-200">
-            <Sparkles size={16} className="text-indigo-300" />
-            <span className="truncate">{org?.name ?? "BizVision"}</span>
-          </div>
-          <div className="mt-1 font-semibold text-white">
-            {subscription ? `BizVision ${subscription.plan.charAt(0).toUpperCase()}${subscription.plan.slice(1)}` : "BizVision"}
-          </div>
-          <NavLink to="/billing" className="mt-2 inline-flex items-center gap-2 text-xs text-white">
-            Planı idarə et <ArrowRight size={14} />
-          </NavLink>
-        </div>
-
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex items-center gap-3 border-t border-white/10 pt-4">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-slate-300 text-xs font-semibold text-navy">
             {initials}
           </div>
