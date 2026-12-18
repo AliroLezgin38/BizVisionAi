@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { useApi } from "../lib/useApi";
 import { BarChart3, TrendingUp } from "lucide-react";
 import { Badge, Card, PageHeader, StatCard, Table } from "../components/ui";
-import { Empty, Loading, Notice } from "../components/ui/State";
+import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { LineArea } from "../components/charts";
-import { api } from "../lib/api";
-import { azn, formatDate, MONTHS_SHORT, percent, useAsync } from "../lib/format";
+import { axisTicks, azn, formatDate, MONTHS_SHORT, percent } from "../lib/format";
 import { refOptions, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -42,10 +42,10 @@ interface Comparison {
 
 export default function FinancialAnalytics() {
   const [months, setMonths] = useState(12);
-  const summary = useAsync(() => api.get<{ summary: Summary; period: { from: string; to: string } }>("/analytics/summary"), []);
-  const monthly = useAsync(() => api.get<{ months: { month: string; net: number; vat: number; expense: number; profit: number }[] }>(`/analytics/monthly?months=${months}`), [months]);
-  const products = useAsync(() => api.get<{ products: ProductRow[]; period: { from: string; to: string } }>("/analytics/by-product"), []);
-  const comparison = useAsync(() => api.get<{ comparison: Comparison[]; current: string; note: string }>("/analytics/tax-comparison"), []);
+  const summary = useApi<{ summary: Summary; period: { from: string; to: string } }>("/analytics/summary");
+  const monthly = useApi<{ months: { month: string; net: number; vat: number; expense: number; profit: number }[] }>(`/analytics/monthly?months=${months}`);
+  const products = useApi<{ products: ProductRow[]; period: { from: string; to: string } }>("/analytics/by-product");
+  const comparison = useApi<{ comparison: Comparison[]; current: string; note: string }>("/analytics/tax-comparison");
   const reference = useReference();
   const periodOptions = refOptions(reference.data?.groups, "analytics_periods");
 
@@ -55,7 +55,6 @@ export default function FinancialAnalytics() {
   const series = (monthly.data?.months ?? []).map((m) => Math.round(m.net / 100));
   const max = Math.max(...series, 10) * 1.15;
   const labels = (monthly.data?.months ?? []).map((m) => MONTHS_SHORT[Number(m.month.slice(5, 7)) - 1] ?? m.month);
-  const ticks = [0.8, 0.6, 0.4, 0.2].map((k) => `${Math.round((max * k) / 1000)}k`);
 
   return (
     <>
@@ -77,6 +76,7 @@ export default function FinancialAnalytics() {
         }
       />
 
+      {summary.error && <ErrorNote message={summary.error} />}
       <ReferenceNotice error={reference.error} />
 
       {s && (
@@ -84,7 +84,7 @@ export default function FinancialAnalytics() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Gəlir" value={azn(s.revenue)} strong={percent(s.change.revenue)} note="əvvəlki dövrə nəzərən" />
             <StatCard label="Maya + xərc" value={azn(s.cogs + s.expenses)} strong={`${s.orders} əməliyyat`} note="cari dövr" />
-            <StatCard label="Vergi təxmini" value={azn(s.taxEstimate)} strong={azn(s.vat)} note="ƏDV daxil" tone="text-amber-700" />
+            <StatCard label="Vergi təxmini" value={azn(s.taxEstimate)} strong={azn(s.vat)} note="ayrıca ƏDV" tone="text-amber-700" />
             <StatCard label="Xalis mənfəət" value={azn(s.netProfit)} strong={`${s.margin}% marja`} note="vergi sonrası" />
           </div>
 
@@ -99,7 +99,7 @@ export default function FinancialAnalytics() {
               </Badge>
             </div>
             {series.length > 1 ? (
-              <LineArea className="mt-6" series={series} min={0} max={Math.ceil(max)} ticks={ticks} labels={labels} />
+              <LineArea className="mt-6" series={series} min={0} max={Math.ceil(max)} ticks={axisTicks(Math.ceil(max))} labels={labels} />
             ) : (
               <div className="mt-6">
                 <Empty title="Data azdır" text="Ən azı iki ay satış məlumatı lazımdır." />

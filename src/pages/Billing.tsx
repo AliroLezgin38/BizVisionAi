@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { useApi } from "../lib/useApi";
 import { Check, CreditCard } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
-import { azn, formatDate, useAsync } from "../lib/format";
+import { azn, formatDate } from "../lib/format";
 import { useAuth } from "../lib/auth";
 
 interface Plan {
@@ -29,15 +31,23 @@ interface Payment {
   paid_at: string | null;
 }
 
+const STATUS: Record<string, string> = {
+  active: "aktiv",
+  trialing: "sınaq dövrü",
+  expired: "müddəti bitib",
+  paid: "ödənilib",
+  pending: "gözləyir",
+  failed: "alınmadı",
+};
+
 export default function Billing() {
-  const { refresh } = useAuth();
+  const { refresh, role } = useAuth();
+  const [params] = useSearchParams();
+  const payment = params.get("payment");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const data = useAsync(
-    () => api.get<{ subscription: Subscription | null; payments: Payment[]; billingConfigured: boolean; plans: Plan[] }>("/billing/subscription"),
-    [],
-  );
+  const data = useApi<{ subscription: Subscription | null; payments: Payment[]; billingConfigured: boolean; manualActivation: boolean; plans: Plan[] }>("/billing/subscription");
 
   async function checkout(plan: string) {
     setError(null);
@@ -72,21 +82,22 @@ export default function Billing() {
     <>
       <PageHeader
         title="Abunəlik və ödənişlər"
-        subtitle="Epoint ilə kart ödənişi, avtomatik yenilənmə və ödəniş tarixçəsi."
+        subtitle="Planınız, kartla ödəniş və ödəniş tarixçəsi."
         actions={
           subscription && (
             <Badge tone={subscription.status === "active" ? "green" : "amber"}>
-              {subscription.plan} · {subscription.status}
+              {subscription.plan} · {STATUS[subscription.status] ?? subscription.status}
             </Badge>
           )
         }
       />
 
-      {error && <ErrorNote message={error} />}
+      {(error ?? data.error) && <ErrorNote message={error ?? data.error ?? ""} />}
+      {payment === "success" && <Notice tone="success">Ödəniş qəbul edildi. Plan bankın təsdiqindən sonra bir neçə dəqiqəyə aktivləşir.</Notice>}
+      {payment === "error" && <Notice tone="warn">Ödəniş tamamlanmadı. Kartınızdan məbləğ tutulmayıbsa, yenidən cəhd edin.</Notice>}
       {data.data && !data.data.billingConfigured && (
         <Notice tone="warn">
-          Ödəniş provayderi konfiqurasiya olunmayıb. `EPOINT_PUBLIC_KEY` və `EPOINT_PRIVATE_KEY` əlavə edildikdə kart ödənişi aktivləşir.
-          Hazırda planları test üçün əl ilə aktivləşdirə bilərsiniz.
+          Kartla onlayn ödəniş hələ qoşulmayıb. Planı dəyişmək üçün «Rəy bildir» düyməsi ilə bizə yazın.
         </Notice>
       )}
 
@@ -98,7 +109,7 @@ export default function Billing() {
               <div className="text-2xl font-semibold">{subscription.plan}</div>
             </div>
             <div className="text-sm text-muted">
-              Növbəti ödəniş: <b className="text-ink">{formatDate(subscription.current_period_end.slice(0, 10))}</b>
+              Dövrün sonu: <b className="text-ink">{formatDate(subscription.current_period_end.slice(0, 10))}</b>
             </div>
           </div>
         </Card>
@@ -127,18 +138,20 @@ export default function Billing() {
               <div className="mt-5 space-y-2">
                 <Button
                   className="w-full flex items-center justify-center gap-2"
-                  disabled={busy === plan.id}
+                  disabled={busy !== null || !data.data?.billingConfigured || role !== "owner"}
                   onClick={() => void checkout(plan.id)}
                 >
                   <CreditCard size={16} /> {active ? "Planı yenilə" : "Seç"}
                 </Button>
-                <button
-                  onClick={() => void devActivate(plan.id)}
-                  disabled={busy === plan.id}
-                  className="w-full text-xs text-muted underline hover:text-ink"
-                >
-                  Test üçün aktivləşdir (istehsalda söndürülür)
-                </button>
+                {data.data?.manualActivation && (
+                  <button
+                    onClick={() => void devActivate(plan.id)}
+                    disabled={busy === plan.id}
+                    className="w-full text-xs text-muted underline hover:text-ink"
+                  >
+                    Test üçün aktivləşdir (yalnız development)
+                  </button>
+                )}
               </div>
             </Card>
           );
@@ -158,7 +171,7 @@ export default function Billing() {
                   <td>{azn(row.amount)}</td>
                   <td>{row.provider}</td>
                   <td>
-                    <Badge tone={row.status === "paid" ? "green" : row.status === "failed" ? "amber" : "gray"}>{row.status}</Badge>
+                    <Badge tone={row.status === "paid" ? "green" : row.status === "failed" ? "amber" : "gray"}>{STATUS[row.status] ?? row.status}</Badge>
                   </td>
                 </tr>
               ))}

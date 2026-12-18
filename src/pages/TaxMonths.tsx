@@ -3,8 +3,8 @@ import { Eye } from "lucide-react";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice, Select } from "../components/ui/State";
-import { api } from "../lib/api";
-import { azn, formatDate, formatMonth, useAsync } from "../lib/format";
+import { azn, formatDate, formatMonth } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -179,7 +179,7 @@ function MonthDetails({ month, onClose }: { month: MonthRow; onClose: () => void
 export default function TaxMonths() {
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [selected, setSelected] = useState<MonthRow | null>(null);
-  const data = useAsync(() => api.get<MonthsData>(`/tax/months?year=${year}`), [year]);
+  const data = useApi<MonthsData>(`/tax/months?year=${year}`);
   const reference = useReference();
 
   const summary = data.data?.summary;

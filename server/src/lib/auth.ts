@@ -2,10 +2,9 @@ import { randomBytes, randomUUID, scrypt as scryptCb, createHash, timingSafeEqua
 import { promisify } from "node:util";
 import type { NextFunction, Request, Response } from "express";
 import type { Db } from "../db/client.js";
-import { env } from "../env.js";
+import { DEMO_EMAIL, env, isProduction } from "../env.js";
 import { forbidden, unauthorized } from "./http.js";
 import { nowIso } from "./dates.js";
-import { recordAuditEvent } from "./mongo.js";
 
 const scrypt = promisify(scryptCb) as (
   password: string,
@@ -16,13 +15,16 @@ const scrypt = promisify(scryptCb) as (
 const SESSION_COOKIE = "bv_session";
 const SESSION_DAYS = 14;
 
-export type OrgRole = "owner" | "accountant" | "viewer" | "admin";
+export type OrgRole = "owner" | "accountant" | "viewer";
 
 export interface AuthContext {
   userId: string;
   orgId: string;
   role: OrgRole;
   via: "session" | "api_key";
+  /** May manage platform-wide content (tax rules, templates). Unrelated to the company role. */
+  platformAdmin: boolean;
+  memberships: { org_id: string; role: OrgRole }[];
   sessionId?: string;
   email?: string;
   fullName?: string;
@@ -85,7 +87,7 @@ export function setSessionCookie(res: Response, token: string, expiresAt: string
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE, { path: "/" });
+  res.clearCookie(SESSION_COOKIE, { path: "/", httpOnly: true, sameSite: "lax", secure: env.cookieSecure });
 }
 
 export async function destroySession(db: Db, token: string): Promise<void> {
@@ -100,49 +102,73 @@ export function getSessionToken(req: Request): string | undefined {
   return undefined;
 }
 
-async function resolveApiKey(db: Db, token: string): Promise<{ orgId: string; userId: string } | null> {
-  const row = await db.collection<{ id: string; org_id: string }>("api_keys").findOne({ key_hash: sha256(token), revoked_at: null });
+async function resolveApiKey(db: Db, token: string): Promise<AuthContext | null> {
+  const row = await db
+    .collection<{ id: string; org_id: string; last_used_at: string | null }>("api_keys")
+    .findOne({ key_hash: sha256(token), revoked_at: null });
   if (!row) return null;
-  await db.collection("api_keys").updateOne({ id: row.id }, { $set: { last_used_at: nowIso() } });
-  const owner = await db.collection<{ user_id: string }>("memberships").findOne({ org_id: row.org_id, role: "owner" });
-  return { orgId: row.org_id, userId: owner?.user_id ?? "api" };
+  const now = nowIso();
+  // Minute precision is enough and saves a write on every call.
+  if (row.last_used_at?.slice(0, 16) !== now.slice(0, 16)) {
+    await db.collection("api_keys").updateOne({ id: row.id }, { $set: { last_used_at: now } });
+  }
+  // Keys exchange business data; managing team, billing, keys or deletion needs a signed-in owner.
+  return { userId: `api:${row.id}`, orgId: row.org_id, role: "accountant", via: "api_key", platformAdmin: false, memberships: [] };
+}
+
+/**
+ * The seeded demo login is public knowledge, so in production it is never a
+ * platform admin even though its user row says so.
+ */
+function isPlatformAdmin(user: { email: string; role?: string }): boolean {
+  if (env.platformAdmins.includes(user.email)) return true;
+  return user.role === "admin" && !(isProduction && user.email === DEMO_EMAIL);
+}
+
+interface SessionRow {
+  id: string;
+  user_id: string;
+  expires_at: string;
+  org_id?: string;
+  user: { id: string; email: string; full_name: string; role?: string }[];
+  memberships: { org_id: string; role: OrgRole; created_at: string }[];
 }
 
 export async function authenticate(db: Db, req: Request): Promise<AuthContext | null> {
   const bearer = req.header("authorization");
   if (bearer?.startsWith("Bearer ")) {
-    const token = bearer.slice(7).trim();
-    const api = await resolveApiKey(db, token);
-    if (api) {
-      return { userId: api.userId, orgId: api.orgId, role: "owner", via: "api_key" };
-    }
+    const api = await resolveApiKey(db, bearer.slice(7).trim());
+    if (api) return api;
   }
 
   const token = getSessionToken(req);
   if (!token) return null;
 
-  const session = await db.collection<{ id: string; user_id: string; expires_at: string }>("sessions").findOne({ token_hash: sha256(token) });
-  if (!session) return null;
-  if (new Date(session.expires_at).getTime() < Date.now()) {
+  // Session, user and memberships in a single round trip: this runs on every request.
+  const [session] = await db.collection("sessions").aggregate<SessionRow>([
+    { $match: { token_hash: sha256(token) } },
+    { $limit: 1 },
+    { $lookup: { from: "users", localField: "user_id", foreignField: "id", as: "user" } },
+    { $lookup: { from: "memberships", localField: "user_id", foreignField: "user_id", as: "memberships" } },
+  ]);
+  const user = session?.user[0];
+  if (!session || !user) return null;
+  if (session.expires_at < nowIso()) {
     await db.collection("sessions").deleteOne({ id: session.id });
     return null;
   }
-  const user = await db.collection<{ id: string; email: string; full_name: string }>("users").findOne({ id: session.user_id });
-  if (!user) return null;
-  const memberships = await db.collection<{ org_id: string; role: OrgRole; created_at: string }>("memberships").find({ user_id: user.id });
-  memberships.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
-  const m = memberships[0];
-  if (!m) {
-    return { userId: user.id, orgId: "", role: "owner", via: "session", sessionId: session.id, email: user.email, fullName: user.full_name };
-  }
+  const memberships = session.memberships.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+  const active = memberships.find((row) => row.org_id === session.org_id) ?? memberships[0];
   return {
     userId: user.id,
-    orgId: m.org_id,
-    role: m.role ?? "owner",
+    orgId: active?.org_id ?? "",
+    role: active?.role ?? "viewer",
     via: "session",
     sessionId: session.id,
     email: user.email,
     fullName: user.full_name,
+    platformAdmin: isPlatformAdmin(user),
+    memberships: memberships.map(({ org_id, role }) => ({ org_id, role })),
   };
 }
 
@@ -177,7 +203,7 @@ export function requireOrg(req: Request): AuthContext & { orgId: string } {
   return req.auth as AuthContext & { orgId: string };
 }
 
-const ROLE_RANK: Record<OrgRole, number> = { viewer: 1, accountant: 2, owner: 4, admin: 4 };
+const ROLE_RANK: Record<OrgRole, number> = { viewer: 1, accountant: 2, owner: 3 };
 
 export function requireRole(req: Request, minimum: OrgRole): AuthContext & { orgId: string } {
   const auth = requireOrg(req);
@@ -185,6 +211,12 @@ export function requireRole(req: Request, minimum: OrgRole): AuthContext & { org
     throw forbidden("Bu əməliyyat üçün kifayət qədər icazəniz yoxdur");
   }
   return auth;
+}
+
+export function requirePlatformAdmin(req: Request): AuthContext {
+  if (!req.auth) throw unauthorized();
+  if (!req.auth.platformAdmin) throw forbidden("Bu bölmə yalnız platforma admini üçündür");
+  return req.auth;
 }
 
 export async function audit(
@@ -210,18 +242,6 @@ export async function audit(
   } catch {
     // Audit failures must never break the request they describe.
   }
-
-  recordAuditEvent({
-    id: randomUUID(),
-    orgId: req.auth?.orgId ?? null,
-    userId: req.auth?.userId ?? null,
-    action,
-    entity,
-    entityId: entityId ?? null,
-    meta,
-    ip: req.ip ?? null,
-    createdAt: nowIso(),
-  });
 }
 
 export async function notify(
@@ -239,6 +259,7 @@ export async function notify(
     kind,
     title,
     body,
+    read_at: null,
     created_at: nowIso(),
   });
 }

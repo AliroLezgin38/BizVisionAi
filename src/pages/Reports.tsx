@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { useApi } from "../lib/useApi";
 import { Download, Sparkles } from "lucide-react";
 import { AICard, Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
-import { Empty, Loading } from "../components/ui/State";
-import { api, download } from "../lib/api";
-import { azn, currentMonth, formatDate, formatMonth, percent, useAsync } from "../lib/format";
+import { Empty, ErrorNote, Loading } from "../components/ui/State";
+import { download } from "../lib/api";
+import { azn, currentMonth, formatDate, formatMonth, percent } from "../lib/format";
 
 interface ReportData {
   month: string;
@@ -28,7 +29,7 @@ interface ReportData {
 
 export default function Reports() {
   const [month, setMonth] = useState(currentMonth());
-  const report = useAsync(() => api.get<ReportData>(`/reports/monthly?month=${month}`), [month]);
+  const report = useApi<ReportData>(`/reports/monthly?month=${month}`);
 
   async function exportPdf() {
     await download(`/reports/monthly?month=${month}&format=pdf`, `bizvision-${month}.pdf`);
@@ -46,7 +47,7 @@ export default function Reports() {
             <input
               type="month"
               value={month}
-              onChange={(event) => setMonth(event.target.value)}
+              onChange={(event) => event.target.value && setMonth(event.target.value)}
               className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
             />
             <Button className="h-12 flex items-center gap-2" onClick={() => void exportPdf()}>
@@ -56,6 +57,7 @@ export default function Reports() {
         }
       />
 
+      {report.error && <ErrorNote message={report.error} />}
       {report.loading ? (
         <Loading />
       ) : data ? (
@@ -63,7 +65,7 @@ export default function Reports() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Gəlir" value={azn(data.summary.revenue)} strong={percent(data.summary.change.revenue)} note="əvvəlki aya nəzərən" />
             <StatCard label="Xərclər" value={azn(data.summary.expenses)} note={`${data.summary.orders} satış`} />
-            <StatCard label="Vergi (təxmini)" value={azn(data.summary.taxEstimate)} strong={azn(data.summary.vat)} note="ƏDV daxil" tone="text-amber-700" />
+            <StatCard label="Vergi (təxmini)" value={azn(data.summary.taxEstimate)} strong={azn(data.summary.vat)} note="ayrıca ƏDV" tone="text-amber-700" />
             <StatCard label="Xalis mənfəət" value={azn(data.summary.netProfit)} strong={`${data.summary.margin}% marja`} note="dövr üzrə" />
           </div>
 
@@ -131,9 +133,7 @@ export default function Reports() {
             </AICard>
           </div>
         </>
-      ) : (
-        <Empty title="Hesabat yoxdur" />
-      )}
+      ) : null}
     </>
   );
 }

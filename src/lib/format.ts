@@ -1,5 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-
 /** Money is stored as integer qəpik; display with comma thousands and dot decimals. */
 export function azn(qepik: number | string | null | undefined): string {
   const value = Number(qepik ?? 0) / 100;
@@ -42,60 +40,25 @@ export function formatMonth(month: string): string {
   return `${MONTHS[(m ?? 1) - 1]} ${y}`;
 }
 
+/** Today's date in Baku (UTC+4 all year), matching the server's calendar. */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 export function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
+  return todayIso().slice(0, 7);
+}
+
+/** Five evenly spaced axis labels from the top of a chart down to zero. */
+export function axisTicks(max: number): string[] {
+  return [1, 0.75, 0.5, 0.25, 0].map((share) => {
+    const value = max * share;
+    if (value >= 10_000) return `${Math.round(value / 1000)}k`;
+    if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+    return String(Math.round(value));
+  });
 }
 
 export function percent(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
-}
-
-interface AsyncState<T> {
-  data: T | null;
-  error: string | null;
-  loading: boolean;
-  reload: () => void;
-}
-
-/** Small data-fetching helper with cancellation and manual reload. */
-export function useAsync<T>(loader: () => Promise<T>, deps: unknown[] = []): AsyncState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tick, setTick] = useState(0);
-  const loaderRef = useRef(loader);
-  useEffect(() => {
-    loaderRef.current = loader;
-  });
-
-  useEffect(() => {
-    let active = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLoading(true);
-    loaderRef
-      .current()
-      .then((result) => {
-        if (active) {
-          setData(result);
-          setError(null);
-        }
-      })
-      .catch((err: Error) => {
-        if (active) setError(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
-
-  const reload = useCallback(() => setTick((value) => value + 1), []);
-  return { data, error, loading, reload };
 }

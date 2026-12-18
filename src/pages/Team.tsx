@@ -4,7 +4,8 @@ import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { formatDate } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refList, refOptions, refTones, useReference } from "../lib/reference";
 import type { RolePermission } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
@@ -23,10 +24,11 @@ export default function Team() {
   const { role } = useAuth();
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ email: "", fullName: "", password: "", role: "viewer" });
 
-  const members = useAsync(() => api.get<{ members: Member[] }>("/team"), []);
+  const members = useApi<{ members: Member[] }>("/team");
   const reference = useReference();
   const orgRoles = refOptions(reference.data?.groups, "org_roles");
   const roles = refLabels(orgRoles);
@@ -40,7 +42,12 @@ export default function Team() {
     setError(null);
     setBusy(true);
     try {
-      await api.post("/team", form);
+      const result = await api.post<{ existingAccount: boolean }>("/team", form);
+      setNotice(
+        result.existingAccount
+          ? "Bu e-poçtun artıq hesabı var idi: istifadəçi öz şifrəsi ilə daxil olub şirkətinizi yuxarıdakı siyahıdan seçəcək."
+          : "Üzv əlavə edildi. E-poçt və müvəqqəti şifrəni ona ötürün.",
+      );
       setShowForm(false);
       setForm({ email: "", fullName: "", password: "", role: "viewer" });
       members.reload();
@@ -86,6 +93,7 @@ export default function Team() {
       />
 
       {error && <ErrorNote message={error} />}
+      {notice && <Notice tone="success">{notice}</Notice>}
       <ReferenceNotice error={reference.error} />
 
       <Card>
@@ -156,7 +164,7 @@ export default function Team() {
             <Notice>İstifadəçi yoxdursa hesab avtomatik yaradılır; şifrəni ona təhlükəsiz kanalla ötürün.</Notice>
             <Input label="Ad, soyad" value={form.fullName} onChange={(v) => setForm({ ...form, fullName: v })} required />
             <Input label="E-poçt" type="email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} required />
-            <Input label="Müvəqqəti şifrə" type="password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} hint="Ən azı 8 simvol" required />
+            <Input label="Müvəqqəti şifrə" type="password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} hint="Ən azı 8 simvol, hərf və rəqəm birlikdə" required />
             <Select
               label="Rol"
               value={form.role}

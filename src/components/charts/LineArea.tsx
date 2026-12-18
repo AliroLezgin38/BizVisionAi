@@ -35,7 +35,7 @@ export function LineArea({ series, min, max, ticks, labels, forecast, band, clas
         </svg>
       </div>
       <div className="mt-3 flex justify-between pl-10 text-xs text-muted sm:pl-12">
-        {labels.map((l) => <span key={l}>{l}</span>)}
+        {labels.map((l, i) => <span key={i}>{l}</span>)}
       </div>
     </div>
   );

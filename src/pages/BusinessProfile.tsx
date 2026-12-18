@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { useApi } from "../lib/useApi";
 import { Card, PageHeader, Badge, Button } from "../components/ui";
 import { ErrorNote, Input, Loading, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fromInput, useAsync } from "../lib/format";
+import { fromInput } from "../lib/format";
 import { refOptions, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -35,7 +36,7 @@ const empty: FormState = {
 
 export default function BusinessProfile() {
   const { profile, refresh, role } = useAuth();
-  const taxModes = useAsync(() => api.get<{ modes: { value: string; label: string }[] }>("/tax/modes"), []);
+  const taxModes = useApi<{ modes: { value: string; label: string }[] }>("/tax/modes");
   const taxModeMap = Object.fromEntries((taxModes.data?.modes ?? []).map((m) => [m.value, m.label]));
   const reference = useReference();
   const legalForms = refOptions(reference.data?.groups, "legal_forms");
@@ -181,7 +182,7 @@ export default function BusinessProfile() {
               </li>
             </ul>
             <p className="mt-4 text-xs text-muted">
-              Dərəcələr Vergi Məcəlləsinə əsasən kodda saxlanılır; dəyişiklik üçün admin təsdiqi tələb olunur.
+              Dərəcələr Vergi Məcəlləsinə əsaslanır; hər dəyişiklik ekspert təsdiqindən sonra tətbiq olunur.
             </p>
           </Card>
 

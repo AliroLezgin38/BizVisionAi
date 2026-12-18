@@ -12,37 +12,38 @@ Layihə iki hissədən ibarətdir:
 ## İşə salma
 
 ```bash
-# 1) UI asılılıqları
-npm install
+# 1) Asılılıqlar
+npm ci
+cd server && npm ci && cp .env.example .env && cd ..   # .env faylında MONGODB_URI yazın
 
-# 2) API asılılıqları
-cd server && npm install && cd ..
+# 2) API (http://127.0.0.1:8787)
+npm run dev:api
 
-# 3) API (http://127.0.0.1:8787)
-cd server && npx tsx src/index.ts
-
-# 4) UI (http://127.0.0.1:5173) — ayrı terminalda
+# 3) UI (http://127.0.0.1:5173) — ayrı terminalda
 npm run dev
 ```
 
 `npm run dev` Vite proxy-si ilə `/api` sorğularını `127.0.0.1:8787`-ə yönləndirir.
 
-**Demo hesab:** `demo@bizvision.az` / `Demo1234` (Caspian Retail MMC, 6 aylıq satış məlumatı ilə).
+**Demo hesab:** giriş səhifəsindəki «Demo hesabla bax» düyməsi (Caspian Retail MMC, 8 aylıq nümunə məlumat). Production-da yalnız `SEED_DEMO=true` olduqda yaranır.
 
 ## Konfiqurasiya
 
-`server/.env` (`.env.example` əsasında yaradılır). Bütün açarlar opsionaldır — olmadıqda sistem işləyir, həmin funksiya "konfiqurasiya gözləyir" vəziyyətində göstərilir.
+`server/.env` (`.env.example` əsasında yaradılır). Yalnız `MONGODB_URI` məcburidir; qalan açarlar olmadıqda sistem işləyir, həmin funksiya söndürülmüş olur.
 
 | Dəyişən | Təyinat |
 | --- | --- |
-| `AUTH_SECRET` | Sessiya heşləri üçün sirr (istehsalda mütləq dəyişin) |
-| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas (tələb olunur) — bütün tranzaksiya datası və audit jurnalı |
-| `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL`, `AI_EMBED_MODEL` | İstənilən OpenAI-uyğun model (chat + embedding) |
-| `TREND_PROVIDER`, `TREND_API_KEY` | `none` / `serpapi` / `dataforseo` |
-| `SMTP_URL`, `MAIL_FROM` | E-poçt xatırlatmaları |
-| `EPOINT_PUBLIC_KEY`, `EPOINT_PRIVATE_KEY` | Abunəlik ödənişi (Epoint) |
-| `VOEN_AUTOCHECK` | e-taxes yoxlaması (default `false`, hüquqi baxış tələb edir) |
-| `PDF_FONT_PATH` | AZ hərfləri olan TTF (default: sistem fontları avtomatik yoxlanılır) |
+| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas — bütün tətbiq məlumatları |
+| `AUTH_SECRET` | Sessiya və API açarı heşləri üçün sirr. İstehsalda mütləq təyin edin; sonradan dəyişsəniz bütün sessiyalar və API açarları etibarsız olur |
+| `PLATFORM_ADMIN_EMAILS` | Vergi qaydalarını və şablonları təsdiqləyən ekspertlərin e-poçtları (vergüllə). Bu olmadan production-da admin paneli bağlıdır |
+| `CRON_SECRET` | Gündəlik işlər (xatırlatma, trend, təmizlik) üçün sirr |
+| `SMTP_URL`, `MAIL_FROM` | Vergi xatırlatmaları və şifrə bərpası üçün e-poçt |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL` | İstənilən OpenAI-uyğun chat modeli |
+| `AI_EMBED_BASE_URL`, `AI_EMBED_API_KEY`, `AI_EMBED_MODEL` | Embedding modeli (boşdursa chat provayderi) |
+| `TREND_PROVIDER`, `TREND_API_KEY` | `serpapi` — Google Trends (Azərbaycan) |
+| `EPOINT_PUBLIC_KEY`, `EPOINT_PRIVATE_KEY` | Kartla abunəlik ödənişi; Epoint kabinetində `result_url`: `/api/v1/billing/webhook` |
+| `SEED_DEMO` | `true` — production-da da demo hesab yaradılsın |
+| `PDF_FONT_PATH` | AZ hərfləri olan başqa TTF |
 
 ## Vercel-də deploy (tək layihə)
 
@@ -60,19 +61,16 @@ vercel            # preview deploy
 vercel --prod     # production deploy
 ```
 
-Vercel → Project → Settings → Environment Variables:
+Vercel → Project → Settings → Environment Variables bölməsində ən azı bunları təyin edin: `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET`, `PLATFORM_ADMIN_EMAILS`, `CRON_SECRET`. Custom domen üçün `APP_ORIGIN` da lazımdır (şifrə bərpası və ödəniş keçidləri bu ünvana qurulur).
 
-| Dəyişən | Dəyər |
-| --- | --- |
-| `MONGODB_URI`, `MONGODB_DB` | MongoDB Atlas bağlantısı (mütləq) |
-| `AUTH_SECRET` | uzun təsadüfi sətir |
-| `APP_ORIGIN` | opsional — boşdursa Vercel-in öz domeni (`VERCEL_PROJECT_PRODUCTION_URL`) götürülür; custom domen üçün təyin edin |
-| `COOKIE_SECURE` | `true` |
-| `AI_BASE_URL`, `AI_API_KEY`, `AI_CHAT_MODEL` | chat modeli (məs. Groq) |
-| `AI_EMBED_BASE_URL`, `AI_EMBED_API_KEY`, `AI_EMBED_MODEL` | embedding provayderi (məs. Gemini) |
-| `SEED_DEMO` | `true` — demo hesabı da yaradılsın (istəyə bağlı) |
+Hər gün 04:00 UTC-də Vercel Cron `/api/v1/cron/daily` ünvanını çağırır: vergi xatırlatmaları, bazar ertəsi trend siqnalları və tövsiyələr, vaxtı keçmiş sessiyaların təmizlənməsi.
 
-Qeyd: funksiya hər soyuq startda seed/reindex addımlarını idempotent şəkildə icra edir. PDF ixracı üçün AZ hərfli şrift (`assets/fonts/DejaVuSans.ttf`) deploy ilə birlikdə göndərilir; başqa şrift istəsəniz `PDF_FONT_PATH` ilə göstərin.
+### Sürət
+
+- **Regionu uyğunlaşdırın — ən vacib addım.** Vercel funksiyaları standart olaraq ABŞ-da (`iad1`) işləyir. Atlas klasteri Avropadadırsa, hər baza sorğusu okeanı keçir. Atlas → Database → klasterin regionuna baxın və Vercel → Settings → Functions → Function Region bölməsində eyni şəhəri seçin (Frankfurt = `fra1`).
+- Seed və indeks yaratma hər release-də bir dəfə işləyir (`system_meta`), sonrakı cold start-lar bir oxunuşla başlayır.
+- `server/src/db/migrate.ts` bütün indeksləri saxlayır; yeni sorğu filtri əlavə edəndə indeksini də ora yazın.
+- Dashboard bir sorğu ilə yüklənir; siyahılar bazada səhifələnir; analitika MongoDB aqreqasiyası ilə hesablanır.
 
 ### «MongoDB yüklənmədi» xətası (deploy-dan sonra)
 
@@ -82,36 +80,37 @@ Sayt açılanda `İstinad məlumatları (MongoDB) yüklənmədi` görünürsə, 
 2. **Atlas IP siyahısı Vercel-i buraxmır.** Vercel funksiyalarının IP-si sabit deyil — Atlas → Network Access bölməsində `0.0.0.0/0` (və ya Vercel-in rəsmi inteqrasiyası) əlavə olunmalıdır. Yerli maşında işləyib Vercel-də işləməməsi adətən bundan olur.
 3. **Yanlış mühit / köhnə deploy.** Açar yalnız `Development` üçün verilibsə production funksiyası onu görmür; env dəyişənləri deploy zamanı oxunur, ona görə hər dəyişiklikdən sonra redeploy lazımdır.
 
-Yoxlama: `/api/v1/health` → `{"ok":true,"db":"mongo"}`. Demo hesab üçün `SEED_DEMO=true` da əlavə edin.
+Yoxlama: `/api/v1/health` bazaya real sorğu göndərir və `{"ok":true,"db":"mongo"}` qaytarmalıdır.
 
 ## Funksiyalar
 
-- **Auth və multi-tenant:** scrypt + opaque sessiya cookie, təşkilat (org) və rollar — `owner`, `accountant`, `viewer`, platforma `admin`.
-- **Satış:** əl ilə qeyd, CSV/XLSX idxal (sütun uyğunlaşdırma, səhifə-səhifə xəta hesabatı), xərclər.
-- **Analitika:** dövr xülasəsi, aylıq dinamika, məhsul üzrə marja, vergi rejimi müqayisəsi.
-- **Vergi:** 2026 dərəcələri ilə deterministik mühərrik (ƏDV 18%, sadələşdirilmiş 2/8/6%, mənfəət 20%, əməkhaqqı 3/10/14%, sosial və işsizlik), son tarixlər bayram nəzərə alınmaqla növbəti iş gününə keçir, vergi ehtiyatı planı, xatırlatmalar.
-- **Müqavilələr:** təsdiqlənmiş şablonlar, dəyişənlərin doldurulması, PDF və DOCX ixracı.
-- **Qaimələr (e-qaimə):** adi/avans/kredit, seriya-nömrə, 18% ƏDV, kanonik **XML** (VM m. 71-1) və AZ hərfli **PDF**. XML imzalanmamış hazırlanır — e-imza ilə imzalanıb e-qaimə portalına yüklənir.
-- **Kontragentlər:** VÖEN format yoxlaması, əl ilə status qeydi, e-taxes keçidi.
-- **AI:** provayder-neytral klient, RAG (bilik bazası + mənbə sitatları), trend siqnalları, stok/qiymət/tədarükçü tövsiyələri. Bütün rəqəmlər kodda hesablanır — model yalnız izah yazır.
-- **Hesabat:** aylıq hesabat JSON və PDF.
-- **Kommersiya:** planlar, Epoint checkout + callback, ödəniş tarixçəsi, əl ilə (yalnız dev) aktivləşdirmə.
-- **İnteqrasiya:** API açarları (Bearer), webhook-lar (HMAC imza), 1C/ERP REST kontraktı.
-- **Uyğunluq:** audit jurnalı, məlumat ixracı (JSON), hesabın silinməsi, razılıq qeydi (998-IIIQ).
-- **Demo məlumatlar:** bütün ekranlar verilənlər bazasından oxuyur — demo təşkilat üçün 24 məhsul, ~960 satış (8 ay), 48 xərc, 18 qaimə, 6 müqavilə, 10 kontragent, 6 bildiriş, trend siqnalları və tövsiyələr yaradılır. Yenidən yaratmaq üçün: `cd server && npx tsx src/scripts/reseed-demo.ts`.
-- **MongoDB:** audit hadisələri əlavə olaraq Atlas-dakı `audit_events` kolleksiyasına yazılır; status «İnteqrasiyalar» səhifəsində görünür. Qaimə, vergi və satış kimi tranzaksiya məlumatları relyasiya bazasında qalır (pul/sənəd bütövlüyü üçün).
+- **Şirkət hesabı:** qeydiyyat, şifrə bərpası və dəyişdirilməsi, bir istifadəçi üçün bir neçə şirkət (mühasiblər üçün), rollar — `owner`, `accountant`, `viewer`. Platforma admini ayrıca icazədir və şirkət rolundan asılı deyil.
+- **Data yükləmə:** satış, məhsul, xərc və kontragentlərin Excel/CSV idxalı — nümunə fayl, sütun uyğunlaşdırma, xətalı sətirlərin siyahısı, eyni faylın təkrar yüklənməsinin qarşısının alınması, satış və xərc idxalının geri qaytarılması.
+- **Anbar:** məhsul kataloqu, stok qalığı (satışda avtomatik azalır), maya dəyəri, məhsul statistikası.
+- **Analitika:** dövr xülasəsi, aylıq dinamika, məhsul üzrə marja, vergi rejimi müqayisəsi, aylıq PDF hesabat.
+- **Vergi:** 2026 dərəcələri ilə deterministik mühərrik (ƏDV 18%, sadələşdirilmiş 2/8%, mənfəət 20%, əməkhaqqı), iş gününə keçən son tarixlər, vergi ehtiyatı planı, 7/1/0 gün qalmış bildiriş və e-poçt. Dərəcə və tarixlər admin panelində versiyalanır və yalnız təsdiqdən sonra tətbiq olunur.
+- **Müqavilələr:** təsdiqlənmiş şablonlar, PDF və Word ixracı.
+- **Qaimələr:** adi/avans/kredit, təkrarlanmayan nömrə, kanonik **XML** (VM m. 71-1) və **PDF**. XML imzalanmamış hazırlanır — e-imza ilə imzalanıb e-qaimə portalına yüklənir.
+- **AI köməkçi:** şirkətin öz rəqəmləri və bilik bazası (RAG) əsasında cavab, söhbət tarixçəsi, stok/qiymət tövsiyələri, daxili satış və Google Trends siqnalları. Bütün rəqəmlər kodda hesablanır — model yalnız izah yazır.
+- **İnteqrasiya:** API açarları (yalnız biznes məlumatlarına giriş), HMAC imzalı webhook-lar, 1C/ERP üçün REST kontraktı, Epoint ödənişi.
+- **Uyğunluq:** əməliyyat jurnalı, JSON ixrac, şirkətin bütün məlumatları ilə silinməsi, razılıq qeydi (998-IIIQ).
+- **Pilot rəyi:** hər səhifədə «Rəy bildir» düyməsi, rəylər admin panelində.
+
+Demo məlumatı yeniləmək: `cd server && npx tsx src/scripts/reseed-demo.ts` (yalnız demo şirkətə toxunur).
 
 ## Testlər
 
 ```bash
 cd server
-npm test          # vergi mühərriki, əməkhaqqı, qaimə XML, məbləğ sözlə, tarixlər
-npm run typecheck
+npm test                                                # hesablama və idxal testləri
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm test     # üstəgəl API testləri (müvəqqəti baza yaradıb silir)
 ```
 
 ```bash
-npm run build     # UI: tsc -b && vite build
+npm run lint && npm run build:all
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) hər push və pull request üçün hamısını işlədir.
 
 ## Məhdudiyyətlər
 

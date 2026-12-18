@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "../../db/client.js";
-import { addDays, todayIso, nowIso, monthRange } from "../../lib/dates.js";
+import { addDays, formatAzDate, formatAzMonth, nowIso, todayIso } from "../../lib/dates.js";
 import { inventoryOverview } from "../../lib/inventory.js";
-import { analyticsSummary, getProfile } from "../../lib/store.js";
+import { analyticsSummary, getProfile, monthlySeries, refreshObligations, taxMonthsAround } from "../../lib/store.js";
 import { azn } from "../../lib/money.js";
-import { isAiConfigured } from "../../env.js";
+import { isAiConfigured, isTrendConfigured } from "../../env.js";
+import { fetchMarketTrends } from "../trends/serpapi.js";
 import { groundedAnswer } from "./rag.js";
 import { chat } from "./client.js";
 
@@ -22,60 +23,114 @@ export interface TrendSignal {
   created_at: string;
 }
 
-/** Derives demand signals from the organisation's own sales (last 30 vs prior 30 days). */
+interface Growth {
+  current: number;
+  previous: number;
+}
+
+/** Last 30 days against the 30 days before, per product. */
+async function productGrowth(db: Db, orgId: string): Promise<Map<string, Growth>> {
+  const from30 = addDays(todayIso(), -29);
+  const recent = { $gte: ["$occurred_on", from30] };
+  const rows = await db.collection("sales").aggregate<Growth & { _id: string | null }>([
+    { $match: { org_id: orgId, occurred_on: { $gte: addDays(from30, -30) }, status: { $ne: "cancelled" } } },
+    {
+      $group: {
+        _id: "$product_id",
+        current: { $sum: { $cond: [recent, "$amount", 0] } },
+        previous: { $sum: { $cond: [recent, 0, "$amount"] } },
+      },
+    },
+  ]);
+  return new Map(rows.map((row) => [row._id ?? "", { current: row.current, previous: row.previous }]));
+}
+
+/**
+ * Refreshes demand signals: the company's own sales per category, plus Google
+ * Trends interest for its strongest categories and brands when a provider is set.
+ */
 export async function collectSignals(db: Db, orgId: string): Promise<TrendSignal[]> {
-  const today = todayIso();
-  const from30 = addDays(today, -29);
-  const from60 = addDays(today, -59);
-
-  const products = await db.collection<any>("products").find({ org_id: orgId });
-  const byId = new Map(products.map((p: any) => [p.id, p]));
-  const sales = (await db.collection<any>("sales").find({ org_id: orgId })).filter((s: any) => s.status !== "cancelled");
-
-  const groups = new Map<string, { current: number; previous: number }>();
-  for (const sale of sales) {
-    const category = String(byId.get(sale.product_id)?.category ?? "Digər");
-    const row = groups.get(category) ?? { current: 0, previous: 0 };
-    if (String(sale.occurred_on) >= from30) row.current += Number(sale.amount ?? 0);
-    else if (String(sale.occurred_on) >= from60) row.previous += Number(sale.amount ?? 0);
-    groups.set(category, row);
+  const [products, growth] = await Promise.all([
+    db.collection<{ id: string; category: string; brand: string }>("products").find(
+      { org_id: orgId },
+      { projection: { id: 1, category: 1, brand: 1 } },
+    ),
+    productGrowth(db, orgId),
+  ]);
+  const byId = new Map(products.map((row) => [row.id, row]));
+  const categories = new Map<string, Growth>();
+  const keywords = new Map<string, { category: string; revenue: number }>();
+  for (const [productId, { current, previous }] of growth) {
+    const product = byId.get(productId);
+    const category = product?.category || "Digər";
+    const row = categories.get(category) ?? { current: 0, previous: 0 };
+    row.current += current;
+    row.previous += previous;
+    categories.set(category, row);
+    for (const word of [product?.category, product?.brand]) {
+      if (!word) continue;
+      const known = keywords.get(word) ?? { category, revenue: 0 };
+      known.revenue += current;
+      keywords.set(word, known);
+    }
   }
 
-  await db.collection("trend_signals").deleteMany({ org_id: orgId, source: "internal_sales" });
-
+  const base = { org_id: orgId, captured_at: todayIso(), created_at: nowIso() };
   const signals: TrendSignal[] = [];
-  for (const [category, { current, previous }] of groups) {
+  for (const [category, { current, previous }] of categories) {
     if (current === 0 && previous === 0) continue;
-    const direction: TrendSignal["direction"] = current > previous * 1.05 ? "up" : current < previous * 0.95 ? "down" : "flat";
-    const score = previous > 0 ? Math.max(1, Math.min(100, Math.round((current / previous) * 50))) : current > 0 ? 70 : 50;
-    const signal: TrendSignal = {
+    signals.push({
+      ...base,
       id: randomUUID(),
-      org_id: orgId,
       category,
       keyword: category,
       source: "internal_sales",
-      direction,
-      score,
-      captured_at: today,
+      direction: current > previous * 1.05 ? "up" : current < previous * 0.95 ? "down" : "flat",
+      score: previous > 0 ? Math.max(1, Math.min(100, Math.round((current / previous) * 50))) : 70,
       meta: JSON.stringify({ current30: current, previous30: previous }),
-      created_at: nowIso(),
-    };
-    await db.collection("trend_signals").insertOne({ ...signal } as unknown as Record<string, unknown>);
-    signals.push(signal);
+    });
   }
+
+  const refreshed = ["internal_sales"];
+  if (isTrendConfigured && keywords.size) {
+    const top = [...keywords.entries()].sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 5).map(([word]) => word);
+    try {
+      for (const trend of await fetchMarketTrends(top)) {
+        signals.push({
+          ...base,
+          id: randomUUID(),
+          category: keywords.get(trend.keyword)?.category ?? trend.keyword,
+          keyword: trend.keyword,
+          source: "google_trends",
+          direction: trend.direction,
+          score: trend.score,
+          meta: JSON.stringify({ recent: trend.recent, earlier: trend.earlier }),
+        });
+      }
+      refreshed.push("google_trends");
+    } catch (error) {
+      // Keep the previous market signals when the provider is unavailable.
+      console.error("[trends]", error instanceof Error ? error.message : error);
+    }
+  }
+
+  await db.collection("trend_signals").deleteMany({ org_id: orgId, source: { $in: refreshed } });
+  await db.collection<TrendSignal>("trend_signals").insertMany(signals);
   return signals;
 }
 
-/** Deterministic product/stock recommendations derived from real inventory and sales rows. */
+/** Deterministic product/stock recommendations from inventory, sales and trend signals. */
 export async function generateRecommendations(db: Db, orgId: string): Promise<any[]> {
-  const overview = await inventoryOverview(db, orgId);
+  const [overview, signals] = await Promise.all([
+    inventoryOverview(db, orgId),
+    db.collection<TrendSignal>("trend_signals").find({ org_id: orgId }),
+  ]);
   const created: any[] = [];
+  const market = signals.filter((row) => row.source !== "internal_sales" && row.direction !== "flat");
+  const marketFor = (product: { category: string; brand: string }) =>
+    market.find((row) => row.keyword === product.brand || row.keyword === product.category);
 
-  // Re-running the engine must replace the pending list, not append to it.
-  // Accepted/dismissed rows keep their history.
-  await db.collection("recommendations").deleteMany({ org_id: orgId, status: "new" });
-
-  const push = async (kind: string, productId: string | null, title: string, rationale: string, action: string, score: number) => {
+  const push = (kind: string, productId: string | null, title: string, rationale: string, action: string, score: number) => {
     const row = {
       id: randomUUID(),
       org_id: orgId,
@@ -84,84 +139,127 @@ export async function generateRecommendations(db: Db, orgId: string): Promise<an
       title,
       rationale,
       action,
-      sources: "inventory, sales",
+      sources: market.length ? "inventory, sales, trends" : "inventory, sales",
       score,
       confidence: Math.min(95, 55 + Math.round(score / 3)),
       status: "new",
       created_at: nowIso(),
     };
-    await db.collection("recommendations").insertOne(row);
     created.push(row);
   };
 
   for (const product of overview.products) {
-    if (product.stockStatus === "out") {
-      await push("stock", product.id, `${product.name} — stok bitib`, `Anbarda qalıq yoxdur; son 30 gündə ${product.soldQty30} ədəd satılıb.`, "Tədarükçü ilə təcili sifarişi təsdiqləyin və müştərilərə gözləmə müddətini bildirin.", 95);
-    } else if (product.stockStatus === "low") {
-      await push("stock", product.id, `${product.name} üçün ehtiyat azalır`, `Qalıq minimum həddə yaxındır (${product.stockQty} ədəd, min. ${product.minStock}).`, `Ən azı ${Math.max(1, product.soldQty30)} ədəd sifariş edin.`, 80);
+    const trend = marketFor(product);
+    const trendNote = trend
+      ? ` Bazarda «${trend.keyword}» üzrə maraq ${trend.direction === "up" ? "yüksəlir" : "azalır"} (${formatAzDate(trend.captured_at)}).`
+      : "";
+    const boost = trend?.direction === "up" ? 4 : 0;
+    const unit = product.unit || "ədəd";
+
+    // Stock is unknown for products created from a sales file until someone fills it in.
+    if (product.stockTracked && product.stockStatus === "out" && product.soldQty90 > 0) {
+      push("stock", product.id, `${product.name} — stok bitib`, `Anbarda qalıq yoxdur; son 30 gündə ${product.soldQty30} ${unit} satılıb.${trendNote}`, "Tədarükçü ilə təcili sifarişi təsdiqləyin və müştərilərə gözləmə müddətini bildirin.", 95 + boost);
+    } else if (product.stockTracked && product.stockStatus === "low") {
+      const target = Math.max(product.minStock * 2, Math.ceil(product.soldQty30 * (trend?.direction === "up" ? 1.2 : 1)));
+      push("stock", product.id, `${product.name} üçün ehtiyat azalır`, `Qalıq minimum həddədir (${product.stockQty} ${unit}, min. ${product.minStock}); son 30 gündə ${product.soldQty30} ${unit} satılıb.${trendNote}`, `Ən azı ${Math.max(1, Math.ceil(target - product.stockQty))} ${unit} sifariş edin.`, 80 + boost);
+    } else if (product.stockTracked && trend?.direction === "down" && product.daysCover !== null && product.daysCover > 60) {
+      push("price", product.id, `${product.name} — tələb azalır`, `Stok ${Math.round(product.daysCover)} günlükdür.${trendNote}`, "5% endirim kampaniyası ilə artıq qalığı dövriyyəyə buraxın.", 65);
     }
-    if (product.margin < 15 && product.revenue30 > 0) {
-      await push("price", product.id, `${product.name} — marja aşağıdır`, `Son 30 gündə gəlir ${azn(product.revenue30)}, marja ${product.margin}%.`, "Qiyməti 5–8% artırın və ya maya dəyərini yenidən danışıqlara çıxarın.", 70);
+    if (product.costPrice > 0 && product.margin < 15 && product.revenue30 > 0) {
+      push("price", product.id, `${product.name} — marja aşağıdır`, `Son 30 gündə gəlir ${azn(product.revenue30)}, marja ${product.margin}%.`, "Qiyməti 5–8% artırın və ya maya dəyərini yenidən danışıqlara çıxarın.", 70);
     }
-    if (product.soldQty30 === 0 && product.stockQty > product.minStock * 2) {
-      await push("product", product.id, `${product.name} satılmır`, `Son 30 gündə satış olmayıb, anbarda ${product.stockQty} ədəd qalıq var.`, "Endirim kampaniyası və ya paket təklifi ilə dövriyyəni sürətləndirin.", 55);
+    if (product.stockTracked && product.soldQty30 === 0 && product.stockQty > 0 && product.stockQty > product.minStock * 2) {
+      push("product", product.id, `${product.name} satılmır`, `Son 30 gündə satış olmayıb, anbarda ${product.stockQty} ${unit} qalıq var (${azn(product.stockValue)}).`, "Endirim kampaniyası və ya paket təklifi ilə dövriyyəni sürətləndirin.", 55);
     }
   }
 
   created.sort((a, b) => b.score - a.score);
-  return created.slice(0, 12);
+  // A long tail of weak advice hides the important part.
+  const kept = created.slice(0, 30);
+  // Re-running replaces the pending list; accepted and dismissed rows are history.
+  await db.collection("recommendations").deleteMany({ org_id: orgId, status: "new" });
+  await db.collection("recommendations").insertMany(kept);
+  return kept;
 }
 
-/** Deterministic answer for the copilot; grounded in the organisation's own numbers. */
-export async function answerQuestion(db: Db, orgId: string, question: string): Promise<{ answer: string; citations: { title: string; source: string }[] }> {
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/**
+ * Copilot answer grounded in the organisation's own numbers. Without a model the
+ * computed figures are the answer; with one, the model explains the same facts.
+ */
+export async function answerQuestion(
+  db: Db,
+  orgId: string,
+  question: string,
+  history: ChatTurn[] = [],
+): Promise<{ answer: string; citations: { title: string; source: string }[] }> {
   const profile = await getProfile(db, orgId);
   const today = todayIso();
-  const range = monthRange(Number(today.slice(0, 4)), Number(today.slice(5, 7)));
-  const summary = profile ? await analyticsSummary(db, orgId, profile, range.start, range.end) : null;
-  const overview = await inventoryOverview(db, orgId);
-  const obligations = (await db.collection<any>("tax_obligations").find({ org_id: orgId })).filter((o: any) => o.status !== "paid");
+  const month = today.slice(0, 7);
+  const [summary, months, overview, obligations, signals] = await Promise.all([
+    profile && analyticsSummary(db, orgId, profile, `${month}-01`, today),
+    monthlySeries(db, orgId, 6),
+    inventoryOverview(db, orgId),
+    profile ? refreshObligations(db, orgId, profile, taxMonthsAround(month)) : [],
+    db.collection<TrendSignal>("trend_signals").find({ org_id: orgId }, { sort: { captured_at: -1, score: -1 }, limit: 8 }),
+  ]);
+  const unpaid = obligations.filter((row) => row.status !== "paid" && row.amount_due > 0);
+  const top = [...overview.products].filter((p) => p.revenue30 > 0).sort((a, b) => b.revenue30 - a.revenue30).slice(0, 5);
+  const weak = overview.products.filter((p) => p.costPrice > 0 && p.revenue30 > 0).sort((a, b) => a.margin - b.margin).slice(0, 3);
+  const low = overview.products.filter((p) => p.stockTracked && p.stockStatus !== "ok").slice(0, 8);
 
-  const low = overview.products.filter((p) => p.stockStatus !== "ok").slice(0, 3);
-  const top = [...overview.products].sort((a, b) => b.revenue30 - a.revenue30).slice(0, 3);
-  const q = question.toLowerCase();
-  const lines: string[] = [];
+  const facts = {
+    finance: summary
+      ? `Cari ay (${formatAzDate(`${month}-01`)} – ${formatAzDate(today)}): gəlir ${azn(summary.revenue)} (əvvəlki dövrə nisbətən ${summary.change.revenue}%), maya dəyəri ${azn(summary.cogs)}, xərclər ${azn(summary.expenses)}, vergi təxmini ${azn(summary.taxEstimate)}, xalis mənfəət ${azn(summary.netProfit)}, marja ${summary.margin}%, ${summary.orders} satış.`
+      : "Maliyyə xülasəsi üçün biznes profili doldurulmayıb.",
+    months: months.length ? `Aylar üzrə: ${months.map((m) => `${formatAzMonth(`${m.month}-01`)} — satış ${azn(m.net)}, vergidən əvvəl mənfəət ${azn(m.profit)}`).join("; ")}.` : "",
+    top: top.length
+      ? `Son 30 gündə ən çox gəlir gətirən məhsullar: ${top.map((p) => `${p.name} (${azn(p.revenue30)}, marja ${p.margin}%)`).join(", ")}.`
+      : "Son 30 gündə məhsul üzrə satış yoxdur.",
+    weak: weak.length ? `Marjası ən aşağı məhsullar: ${weak.map((p) => `${p.name} (${p.margin}%)`).join(", ")}.` : "",
+    stock: low.length
+      ? `Stok riski olan məhsullar: ${low.map((p) => `${p.name} (${p.stockQty} ${p.unit}, min. ${p.minStock})`).join(", ")}.`
+      : "Hazırda stok riski olan məhsul yoxdur.",
+    tax: unpaid.length
+      ? `${unpaid.length} ödənilməmiş vergi öhdəliyi var, cəmi ${azn(unpaid.reduce((sum, row) => sum + row.amount_due, 0))}: ${unpaid.slice(0, 6).map((row) => `${row.title} — ${formatAzDate(row.due_date)}, ${azn(row.amount_due)}${row.status === "overdue" ? " (gecikib)" : ""}`).join("; ")}.`
+      : "Ödənilməmiş vergi öhdəliyi yoxdur.",
+    trends: signals.length
+      ? `Trend siqnalları: ${signals.map((row) => `${row.keyword} — ${row.direction === "up" ? "yüksəlir" : row.direction === "down" ? "azalır" : "sabit"} (${row.source === "internal_sales" ? "öz satışlarınız" : "bazar"})`).join("; ")}.`
+      : "",
+  };
 
-  if (q.includes("stok") || q.includes("risk")) {
-    lines.push(low.length ? `Stok riski olan məhsullar: ${low.map((p) => `${p.name} (${p.stockQty} ədəd)`).join(", ")}.` : "Hazırda stok riski olan məhsul yoxdur.");
-  } else if (q.includes("vergi") || q.includes("ödəniş")) {
-    const total = obligations.reduce((sum: number, o: any) => sum + Number(o.amount_due ?? 0), 0);
-    lines.push(obligations.length ? `${obligations.length} ödənilməmiş vergi öhdəliyi var, ümumi ${azn(total)}.` : "Ödənilməmiş vergi öhdəliyi yoxdur.");
-  } else if (q.includes("marja") || q.includes("mənfəət")) {
-    lines.push(summary ? `Cari ay üzrə xalis mənfəət ${azn(summary.netProfit)}, marja ${summary.margin}%.` : "Maliyyə xülasəsi üçün profil məlumatı çatmır.");
-    if (low.length) lines.push(`Marjanı qorumaq üçün əvvəlcə ${low[0].name} üzrə maya dəyərini yoxlayın.`);
-  } else {
-    lines.push(summary ? `Cari ay üzrə gəlir ${azn(summary.revenue)}, xalis mənfəət ${azn(summary.netProfit)}, marja ${summary.margin}%.` : "Cari ay üzrə maliyyə məlumatı hələ yoxdur.");
-  }
+  const q = question.toLocaleLowerCase("az");
+  const asks = (...words: string[]) => words.some((word) => q.includes(word));
+  const picked = [
+    asks("stok", "anbar", "qalıq", "risk", "sifariş") && facts.stock,
+    asks("vergi", "ödəniş", "ödənil", "bəyannamə", "ədv", "öhdəlik") && facts.tax,
+    asks("marja", "mənfəət", "qazan") && `${facts.finance} ${facts.weak}`,
+    asks("trend", "bazar", "tələb") && facts.trends,
+    asks("məhsul", "satılan", "gəlir gətir") && facts.top,
+    asks("ay üzrə", "dinamika", "müqayisə", "artım") && facts.months,
+  ].filter(Boolean);
+  const plain = (picked.length ? picked : [facts.finance, facts.top]).join("\n\n");
 
-  if (top.length) {
-    lines.push(`Ən çox gəlir gətirən məhsullar: ${top.map((p) => `${p.name} (${azn(p.revenue30)})`).join(", ")}.`);
-  }
-
-  const facts = lines.join(" ");
   const computed = [
-    { title: "Satış və məhsul göstəriciləri", source: "sales, products" },
-    { title: "Vergi öhdəlikləri", source: "tax_obligations" },
+    { title: "Satış və məhsul göstəriciləri", source: "satış və məhsul qeydləriniz" },
+    { title: "Vergi öhdəlikləri", source: "vergi təqviminiz" },
   ];
-
-  // Without a model the computed figures are the answer. With AI configured the
-  // model only rewrites/explains the same numbers plus retrieved knowledge chunks.
-  if (!isAiConfigured) return { answer: facts, citations: computed };
-
+  if (!isAiConfigured) return { answer: plain, citations: computed };
   try {
-    const grounded = await groundedAnswer(db, orgId, question, facts);
-    if (!grounded.configured || !grounded.answer) return { answer: facts, citations: computed };
+    const grounded = await groundedAnswer(db, orgId, question, Object.values(facts).filter(Boolean).join("\n"), history);
+    if (!grounded.answer) return { answer: plain, citations: computed };
+    // Numbered sources come first so [1], [2] in the text match the list.
     const seen = new Set<string>();
-    const citations = [...grounded.citations.map((c) => ({ title: c.title, source: c.source })), ...computed]
-      .filter((c) => (seen.has(c.title) ? false : seen.add(c.title)));
-    return { answer: grounded.answer, citations };
-  } catch {
+    const citations = [...grounded.citations.map((c) => ({ title: c.title, source: c.source })), ...computed];
+    return { answer: grounded.answer, citations: citations.filter((c) => !seen.has(c.title) && seen.add(c.title)) };
+  } catch (error) {
     // A provider outage must never break the assistant.
-    return { answer: facts, citations: computed };
+    console.error("[ai]", error instanceof Error ? error.message : error);
+    return { answer: plain, citations: computed };
   }
 }
 

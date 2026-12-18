@@ -1,15 +1,46 @@
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
-import { Badge, Button, Card, PageHeader } from "../components/ui";
+import { Badge, Button, Card, PageHeader, Table, Toggle } from "../components/ui";
 import type { Tone } from "../components/ui";
-import { ErrorNote, Input, Notice, TextArea } from "../components/ui/State";
+import { Empty, ErrorNote, Input, Modal, Notice } from "../components/ui/State";
 import { api, download } from "../lib/api";
+import { formatDate, todayIso } from "../lib/format";
+import { useApi } from "../lib/useApi";
+import { CompanyForm } from "./OrgSetup";
 import { useAuth } from "../lib/auth";
 import { refLabels, refList, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
+function AuditLog() {
+  const log = useApi<{ entries: { id: string; action: string; entity: string; created_at: string }[] }>("/compliance/audit");
+  const entries = log.data?.entries ?? [];
+  return (
+    <Card>
+      <h2 className="text-xl font-semibold">Əməliyyat jurnalı</h2>
+      <p className="mt-1 text-sm text-muted">Şirkətinizdə edilən son dəyişikliklər.</p>
+      <div className="mt-4 max-h-80 overflow-y-auto">
+        {log.error ? (
+          <ErrorNote message={log.error} />
+        ) : entries.length ? (
+          <Table head={["Tarix", "Əməliyyat", "Obyekt"]}>
+            {entries.map((entry) => (
+              <tr key={entry.id}>
+                <td className="whitespace-nowrap text-muted">{formatDate(entry.created_at)}</td>
+                <td className="font-mono text-xs">{entry.action}</td>
+                <td className="text-muted">{entry.entity}</td>
+              </tr>
+            ))}
+          </Table>
+        ) : (
+          <Empty title="Hələ qeyd yoxdur" />
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function Settings() {
-  const { user, org, role, logout } = useAuth();
+  const { user, org, role, profile, canEdit, refresh, logout } = useAuth();
   const reference = useReference();
   const orgRoles = refOptions(reference.data?.groups, "org_roles");
   const roleLabel = refLabels(orgRoles);
@@ -18,28 +49,35 @@ export default function Settings() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState("");
-  const [feedback, setFeedback] = useState("");
+  const [passwords, setPasswords] = useState({ currentPassword: "", newPassword: "" });
+  const [addingCompany, setAddingCompany] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function exportData() {
     setError(null);
     try {
-      await download("/compliance/export", `bizvision-export-${new Date().toISOString().slice(0, 10)}.json`);
+      await download("/compliance/export", `bizvision-export-${todayIso()}.json`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "İxrac alınmadı");
     }
   }
 
-  async function sendFeedback(event: React.FormEvent) {
+  async function changePassword(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
+    setNotice(null);
     try {
-      await api.post("/feedback", { page: "settings", message: feedback });
-      setFeedback("");
-      setNotice("Rəyiniz göndərildi. Təşəkkür edirik!");
+      await api.post("/account/password", passwords);
+      setPasswords({ currentPassword: "", newPassword: "" });
+      setNotice("Şifrə dəyişdirildi. Digər cihazlarda hesabdan çıxış edildi.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Göndərilmədi");
+      setError(err instanceof Error ? err.message : "Şifrə dəyişmədi");
     }
+  }
+
+  async function setReminders(email: boolean) {
+    await api.patch("/profile/reminders", { email });
+    await refresh();
   }
 
   async function deleteAccount() {
@@ -48,7 +86,8 @@ export default function Settings() {
     setError(null);
     try {
       await api.del("/compliance/account", { confirmation: "SİL" });
-      await logout();
+      // Returns to another company of this person, or to the sign-in page.
+      window.location.assign("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Silinmədi");
     } finally {
@@ -87,9 +126,12 @@ export default function Settings() {
               </dd>
             </div>
           </dl>
-          <div className="mt-5">
+          <div className="mt-5 flex flex-wrap gap-3">
             <Button variant="secondary" onClick={() => void logout()}>
               Çıxış et
+            </Button>
+            <Button variant="secondary" onClick={() => setAddingCompany(true)}>
+              Yeni şirkət əlavə et
             </Button>
           </div>
         </Card>
@@ -101,20 +143,35 @@ export default function Settings() {
             bilərsiniz: profil, satışlar, xərclər, qaimələr, müqavilələr, kontragentlər, öhdəliklər.
           </p>
           <div className="mt-4">
-            <Button variant="secondary" className="flex items-center gap-2" onClick={() => void exportData()}>
+            <Button variant="secondary" disabled={role !== "owner"} onClick={() => void exportData()}>
               <Download size={16} /> JSON yüklə
             </Button>
           </div>
         </Card>
 
         <Card>
-          <h2 className="text-xl font-semibold">Rəy və dəstək</h2>
-          <form className="mt-3 space-y-3" onSubmit={sendFeedback}>
-            <TextArea label="Rəyiniz" value={feedback} onChange={setFeedback} rows={3} placeholder="Nəyi yaxşılaşdırmaq olar?" />
-            <Button type="submit" disabled={feedback.trim().length < 2}>
-              Göndər
-            </Button>
+          <h2 className="text-xl font-semibold">Şifrəni dəyiş</h2>
+          <form className="mt-3 space-y-3" onSubmit={changePassword}>
+            <Input label="Cari şifrə" type="password" autoComplete="current-password" value={passwords.currentPassword} onChange={(v) => setPasswords({ ...passwords, currentPassword: v })} required />
+            <Input label="Yeni şifrə" type="password" autoComplete="new-password" value={passwords.newPassword} onChange={(v) => setPasswords({ ...passwords, newPassword: v })} hint="Ən azı 8 simvol, hərf və rəqəm birlikdə" required />
+            <Button type="submit">Dəyiş</Button>
           </form>
+        </Card>
+
+        <Card>
+          <h2 className="text-xl font-semibold">Vergi xatırlatmaları</h2>
+          <p className="mt-2 text-sm text-muted">
+            Son tarixə 7 gün, 1 gün qalmış və həmin gün bildiriş gəlir. E-poçt nüsxəsi {profile?.email || "profildə göstərilən ünvana"}{" "}
+            göndərilir.
+          </p>
+          <div className="mt-4 flex items-center justify-between gap-3 text-sm font-medium">
+            E-poçtla xatırlat
+            {canEdit ? (
+              <Toggle label="E-poçtla xatırlat" defaultOn={profile?.email_reminders !== false} onChange={(on) => void setReminders(on)} />
+            ) : (
+              <span className="text-muted">{profile?.email_reminders !== false ? "Aktivdir" : "Söndürülüb"}</span>
+            )}
+          </div>
         </Card>
 
         <Card>
@@ -136,6 +193,14 @@ export default function Settings() {
           </div>
         </Card>
       </div>
+
+      {role === "owner" && <AuditLog />}
+
+      {addingCompany && (
+        <Modal title="Yeni şirkət" onClose={() => setAddingCompany(false)}>
+          <CompanyForm />
+        </Modal>
+      )}
 
       <Card>
         <h2 className="text-xl font-semibold">Məxfilik və razılıq</h2>

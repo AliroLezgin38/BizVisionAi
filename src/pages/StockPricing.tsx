@@ -4,7 +4,9 @@ import { Badge, Button, Card, PageHeader, StatCard } from "../components/ui";
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { formatDate } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -23,11 +25,12 @@ interface Recommendation {
 }
 
 export default function StockPricing() {
+  const { canEdit } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [explain, setExplain] = useState<{ title: string; text: string; configured: boolean } | null>(null);
 
-  const list = useAsync(() => api.get<{ recommendations: Recommendation[] }>("/recommendations"), []);
+  const list = useApi<{ recommendations: Recommendation[] }>("/recommendations");
   const reference = useReference();
   const recommendationKinds = refOptions(reference.data?.groups, "recommendation_kinds");
   const kindLabel = refLabels(recommendationKinds);
@@ -70,7 +73,7 @@ export default function StockPricing() {
         title="Stok və qiymət tövsiyələri"
         subtitle="Satış dinamikası, marja, stok qalığı və trend siqnalları əsasında hesablanır. Tövsiyədir — qərar sizindir."
         actions={
-          <Button className="h-12 flex items-center gap-2" onClick={() => void generate()} disabled={busy}>
+          <Button className="h-12 flex items-center gap-2" onClick={() => void generate()} disabled={busy || !canEdit}>
             <RefreshCw size={16} className={busy ? "animate-spin" : ""} /> Yenidən hesabla
           </Button>
         }
@@ -82,7 +85,7 @@ export default function StockPricing() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="Aktiv tövsiyə" value={String(open.length)} note="baxılmayıb" />
         <StatCard label="Qəbul edilib" value={String(accepted.length)} note="təsdiqlənmiş" />
-        <StatCard label="Orta etimad" value={open.length ? `${Math.round((open.reduce((s, r) => s + Number(r.confidence), 0) / open.length) * 100)}%` : "—"} note="modelin etibarlılığı" />
+        <StatCard label="Orta etimad" value={open.length ? `${Math.round(open.reduce((s, r) => s + Number(r.confidence), 0) / open.length)}%` : "—"} note="hesablamanın etibarlılığı" />
       </div>
 
       <Notice>
@@ -90,6 +93,7 @@ export default function StockPricing() {
         uydurma rəqəm riski yoxdur.
       </Notice>
 
+      {list.error && <ErrorNote message={list.error} />}
       {list.loading ? (
         <Loading />
       ) : open.length ? (
@@ -104,10 +108,10 @@ export default function StockPricing() {
               <p className="mt-2 text-sm text-muted">{row.rationale}</p>
               <p className="mt-3 rounded-xl bg-surface px-3 py-2 text-sm">{row.action}</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void setStatus(row.id, "accepted")}>
+                <Button className="h-9 px-3 text-xs flex items-center gap-1.5" disabled={!canEdit} onClick={() => void setStatus(row.id, "accepted")}>
                   <Check size={14} /> Qəbul et
                 </Button>
-                <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void setStatus(row.id, "dismissed")}>
+                <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" disabled={!canEdit} onClick={() => void setStatus(row.id, "dismissed")}>
                   <X size={14} /> Rədd et
                 </Button>
                 <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => void explainOne(row)}>
@@ -122,7 +126,7 @@ export default function StockPricing() {
           title="Aktiv tövsiyə yoxdur"
           text="«Yenidən hesabla» düyməsini basın — sistem satış, marja və stok məlumatını təhlil edəcək."
           action={
-            <Button onClick={() => void generate()} disabled={busy}>
+            <Button onClick={() => void generate()} disabled={busy || !canEdit}>
               Hesabla
             </Button>
           }

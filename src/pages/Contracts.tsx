@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { FileDown, FileText } from "lucide-react";
+import { FileDown, FileText, Trash2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select, TextArea } from "../components/ui/State";
 import { api, download } from "../lib/api";
-import { azn, formatDate, fromInput, useAsync } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { azn, formatDate, fromInput } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import type { Tone } from "../components/ui";
 import { ReferenceNotice } from "../components/ReferenceNotice";
@@ -33,15 +36,49 @@ interface Counterparty {
   voen: string;
 }
 
+function ContractDetails({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data, error, loading } = useApi<{ contract: { id: string; number: string; title: string; body_md: string } }>(`/contracts/${id}`);
+  const contract = data?.contract;
+  return (
+    <Modal title={contract ? `Müqavilə ${contract.number}` : "Müqavilə"} onClose={onClose} wide>
+      {loading && <Loading />}
+      {error && <ErrorNote message={error} />}
+      {contract && (
+        <div className="space-y-4">
+          <div className="flex gap-3">
+            <Button variant="secondary" onClick={() => void download(`/contracts/${id}/pdf`, `${contract.number}.pdf`)}>
+              PDF yüklə
+            </Button>
+            <Button variant="secondary" onClick={() => void download(`/contracts/${id}/docx`, `${contract.number}.docx`)}>
+              Word yüklə
+            </Button>
+          </div>
+          <div className="max-h-[480px] space-y-1.5 overflow-auto rounded-xl bg-surface p-4 text-sm leading-relaxed">
+            {contract.body_md.split("\n").map((line, index) => {
+              const text = line.replace(/\*\*/g, "");
+              if (line.startsWith("## ")) return <h4 key={index} className="pt-2 font-semibold">{text.slice(3)}</h4>;
+              if (line.startsWith("# ")) return <h3 key={index} className="text-base font-semibold">{text.slice(2)}</h3>;
+              return <p key={index}>{text}</p>;
+            })}
+          </div>
+          <Notice>Bu layihədir, hüquqi məsləhət deyil. İmzalamazdan əvvəl hüquqşünasla yoxlayın.</Notice>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export default function Contracts() {
   const [showForm, setShowForm] = useState(false);
-  const [detail, setDetail] = useState<{ id: string; number: string; title: string; body: string } | null>(null);
+  const { canEdit, profile } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const openId = params.get("open");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const contracts = useAsync(() => api.get<{ contracts: Contract[]; total: number }>("/contracts?limit=50"), []);
-  const templates = useAsync(() => api.get<{ templates: Template[] }>("/contracts/templates"), []);
-  const counterparties = useAsync(() => api.get<{ counterparties: Counterparty[] }>("/counterparties?limit=100"), []);
+  const contracts = useApi<{ contracts: Contract[]; total: number }>("/contracts?limit=50");
+  const templates = useApi<{ templates: Template[] }>("/contracts/templates");
+  const counterparties = useApi<{ counterparties: Counterparty[] }>("/counterparties?limit=100");
   const reference = useReference();
   const contractStatuses = refOptions(reference.data?.groups, "contract_statuses");
   const templateStatuses = refOptions(reference.data?.groups, "template_statuses");
@@ -51,6 +88,8 @@ export default function Contracts() {
   const [form, setForm] = useState({
     templateCode: "sale_goods",
     counterpartyId: "",
+    counterpartyAddress: "",
+    place: "Bakı",
     amount: "",
     subject: "",
     paymentTerms: "bank köçürməsi ilə 10 bank günü ərzində",
@@ -62,9 +101,11 @@ export default function Contracts() {
     setError(null);
     setBusy(true);
     try {
-      const result = await api.post<{ id: string; number: string; body: string }>("/contracts", {
+      const result = await api.post<{ id: string }>("/contracts", {
         templateCode: form.templateCode,
-        counterpartyId: form.counterpartyId || undefined,
+        counterpartyId: form.counterpartyId,
+        counterpartyAddress: form.counterpartyAddress,
+        place: form.place,
         amount: fromInput(form.amount),
         subject: form.subject,
         paymentTerms: form.paymentTerms,
@@ -72,7 +113,8 @@ export default function Contracts() {
       });
       setShowForm(false);
       contracts.reload();
-      setDetail({ id: result.id, number: result.number, title: form.templateCode, body: result.body });
+      setForm({ ...form, counterpartyId: "", counterpartyAddress: "", amount: "", subject: "" });
+      setParams({ open: result.id });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Müqavilə yaradılmadı");
     } finally {
@@ -85,8 +127,15 @@ export default function Contracts() {
     contracts.reload();
   }
 
+  async function remove(id: string) {
+    if (!window.confirm("Müqavilə silinsin?")) return;
+    await api.del(`/contracts/${id}`);
+    contracts.reload();
+  }
+
   const list = contracts.data?.contracts ?? [];
-  const approved = (templates.data?.templates ?? []).filter((item) => item.status === "approved");
+  const approved = templates.data?.templates ?? [];
+  const parties = counterparties.data?.counterparties ?? [];
 
   return (
     <>
@@ -94,9 +143,11 @@ export default function Contracts() {
         title="Müqavilələr"
         subtitle="Təsdiqlənmiş şablonlar əsasında Azərbaycan dilində müqavilə hazırlayın, PDF və DOCX yükləyin."
         actions={
-          <Button className="h-12" onClick={() => setShowForm(true)}>
-            Müqavilə yarat
-          </Button>
+          canEdit && (
+            <Button className="h-12" onClick={() => setShowForm(true)}>
+              Müqavilə yarat
+            </Button>
+          )
         }
       />
 
@@ -114,7 +165,7 @@ export default function Contracts() {
                 <tr key={row.id}>
                   <td className="font-medium">{row.number}</td>
                   <td>
-                    <button className="text-left hover:text-brand" onClick={() => void openDetail(row.id)}>
+                    <button className="text-left hover:text-brand" onClick={() => setParams({ open: row.id })}>
                       {row.title}
                     </button>
                   </td>
@@ -123,6 +174,7 @@ export default function Contracts() {
                   <td>
                     <select
                       value={row.status}
+                      disabled={!canEdit}
                       onChange={(event) => void changeStatus(row.id, event.target.value)}
                       className="rounded-lg border border-line px-2 py-1 text-xs"
                     >
@@ -151,6 +203,11 @@ export default function Contracts() {
                       >
                         <FileText size={16} />
                       </button>
+                      {canEdit && row.status !== "signed" && (
+                        <button onClick={() => void remove(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-red-600" aria-label="Sil">
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -185,19 +242,33 @@ export default function Contracts() {
       {showForm && (
         <Modal title="Yeni müqavilə" onClose={() => setShowForm(false)}>
           <form className="space-y-4" onSubmit={create}>
+            {error && <ErrorNote message={error} />}
             <Select
               label="Şablon"
               value={form.templateCode}
               onChange={(v) => setForm({ ...form, templateCode: v })}
-              options={(approved.length ? approved : templates.data?.templates ?? []).map((t) => ({ value: t.code, label: t.name }))}
+              options={approved.map((t) => ({ value: t.code, label: t.name }))}
             />
             <Select
               label="Qarşı tərəf"
               value={form.counterpartyId}
               onChange={(v) => setForm({ ...form, counterpartyId: v })}
-              options={[{ value: "", label: "— seçilməyib —" }, ...(counterparties.data?.counterparties ?? []).map((c) => ({ value: c.id, label: `${c.name} (${c.voen})` }))]}
+              options={[{ value: "", label: "— seçin —" }, ...parties.map((c) => ({ value: c.id, label: `${c.name} (${c.voen})` }))]}
             />
-            <Input label="Məbləğ (AZN)" type="number" min={0} step="0.01" value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} />
+            {counterparties.data && !parties.length && (
+              <Notice tone="warn">
+                Əvvəlcə{" "}
+                <Link to="/counterparties" className="underline">
+                  kontragent əlavə edin
+                </Link>{" "}
+                — müqavilədə onun adı və VÖEN-i yazılır.
+              </Notice>
+            )}
+            <Input label="Qarşı tərəfin ünvanı" value={form.counterpartyAddress} onChange={(v) => setForm({ ...form, counterpartyAddress: v })} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Məbləğ (AZN)" type="number" min={0.01} step="0.01" value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} hint={profile?.tax_mode === "vat" ? "ƏDV daxil" : undefined} required />
+              <Input label="Bağlanma yeri" value={form.place} onChange={(v) => setForm({ ...form, place: v })} />
+            </div>
             <TextArea label="Müqavilənin predmeti" value={form.subject} onChange={(v) => setForm({ ...form, subject: v })} rows={2} />
             <div className="grid gap-4 sm:grid-cols-2">
               <Input label="Ödəniş şərti" value={form.paymentTerms} onChange={(v) => setForm({ ...form, paymentTerms: v })} />
@@ -208,7 +279,7 @@ export default function Contracts() {
               <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
                 Ləğv
               </Button>
-              <Button type="submit" disabled={busy || !approved.length}>
+              <Button type="submit" disabled={busy || !approved.length || !form.counterpartyId || !form.subject.trim()}>
                 {busy ? "Yaradılır..." : "Yarat"}
               </Button>
             </div>
@@ -216,28 +287,7 @@ export default function Contracts() {
         </Modal>
       )}
 
-      {detail && (
-        <Modal title={`Müqavilə ${detail.number}`} onClose={() => setDetail(null)} wide>
-          <div className="space-y-4">
-            <div className="flex gap-3">
-              <Button variant="secondary" onClick={() => void download(`/contracts/${detail.id}/pdf`, `${detail.number}.pdf`)}>
-                PDF yüklə
-              </Button>
-              <Button variant="secondary" onClick={() => void download(`/contracts/${detail.id}/docx`, `${detail.number}.docx`)}>
-                DOCX yüklə
-              </Button>
-            </div>
-            <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl bg-surface p-4 text-sm leading-relaxed">
-              {detail.body}
-            </pre>
-          </div>
-        </Modal>
-      )}
+      {openId && <ContractDetails id={openId} onClose={() => setParams({})} />}
     </>
   );
-
-  async function openDetail(id: string) {
-    const data = await api.get<{ contract: { id: string; number: string; title: string; body_md: string } }>(`/contracts/${id}`);
-    setDetail({ id, number: data.contract.number, title: data.contract.title, body: data.contract.body_md });
-  }
 }

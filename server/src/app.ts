@@ -1,16 +1,16 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-const helmet = require("helmet") as (options?: Record<string, unknown>) => (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
-const rateLimit = require("express-rate-limit") as (options?: Record<string, unknown>) => (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import type { Db } from "./db/client.js";
-import { env } from "./env.js";
-import { HttpError, handler } from "./lib/http.js";
+import { env, isProduction } from "./env.js";
+import { HttpError, forbidden, handler } from "./lib/http.js";
+import { pingMongo } from "./lib/mongo.js";
+import { runDailyJobs } from "./modules/jobs/daily.js";
 import { authMiddleware, optionalAuthMiddleware } from "./lib/auth.js";
 import { coreRoutes } from "./routes/core.js";
 import { dataRoutes } from "./routes/data.js";
+import { importRoutes } from "./routes/imports.js";
 import { taxRoutes } from "./routes/tax.js";
 import { documentsRoutes } from "./routes/documents.js";
 import { aiRoutes } from "./routes/ai.js";
@@ -29,6 +29,8 @@ export function createApp(db: Db) {
     }),
   );
   app.use(express.json({ limit: "2mb" }));
+  // The payment provider posts its callback as a form.
+  app.use("/api/v1/billing/webhook", express.urlencoded({ extended: false, limit: "64kb" }));
   app.use(cookieParser());
 
   app.use((req, res, next) => {
@@ -36,10 +38,10 @@ export function createApp(db: Db) {
     const allowed =
       origin &&
       (origin === env.appOrigin ||
-        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        env.nodeEnv !== "production");
+        !isProduction);
     if (allowed) {
       res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("vary", "origin");
       res.setHeader("access-control-allow-credentials", "true");
       res.setHeader("access-control-allow-headers", "content-type, authorization");
       res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
@@ -58,10 +60,25 @@ export function createApp(db: Db) {
     legacyHeaders: false,
     message: { error: "Çox sayda cəhd. Bir az sonra yenidən yoxlayın.", code: "rate_limited" },
   });
-  app.use("/api/v1/auth", authLimiter);
+  // Only credential checks are limited; /auth/me runs on every page load.
+  for (const path of ["login", "register", "forgot", "reset"]) app.use(`/api/v1/auth/${path}`, authLimiter);
 
-  app.get("/api/v1/health", (_req, res) => {
-    res.json({ ok: true, service: "bizvision-api", db: db.kind, time: new Date().toISOString() });
+  app.get("/api/v1/health", handler(async (_req, res) => {
+    const connected = await pingMongo();
+    res.status(connected ? 200 : 503).json({ ok: connected, service: "bizvision-api", db: db.kind, time: new Date().toISOString() });
+  }));
+
+  // Vercel Cron sends CRON_SECRET as a bearer token.
+  app.get("/api/v1/cron/daily", handler(async (req, res) => {
+    if (!env.cronSecret || req.header("authorization") !== `Bearer ${env.cronSecret}`) throw forbidden();
+    res.json({ ok: true, ...(await runDailyJobs(db)) });
+  }));
+
+  // API responses are per-company and must never be stored by shared caches;
+  // the public catalogs override this header themselves.
+  app.use("/api/v1", (_req, res, next) => {
+    res.setHeader("cache-control", "private, no-store");
+    next();
   });
 
   const requireAuth = authMiddleware(db);
@@ -91,6 +108,7 @@ export function createApp(db: Db) {
     "/api/v1",
     coreRoutes(db),
     dataRoutes(db),
+    importRoutes(db),
     taxRoutes(db),
     documentsRoutes(db),
     aiRoutes(db),
@@ -108,9 +126,17 @@ export function createApp(db: Db) {
       res.status(error.status).json({ error: error.message, code: error.code, details: error.details });
       return;
     }
-    const message = error instanceof Error ? error.message : "Gözlənilməz xəta";
+    const { name, type, message } = error as { name?: string; type?: string; message?: string };
+    if (name === "MulterError") {
+      res.status(400).json({ error: "Fayl qəbul edilmədi: ölçü 4 MB-dan çox olmamalıdır.", code: "bad_upload" });
+      return;
+    }
+    if (type === "entity.parse.failed" || type === "entity.too.large") {
+      res.status(400).json({ error: "Sorğu oxunmadı", code: "bad_request" });
+      return;
+    }
     console.error("[api] unhandled error:", error);
-    res.status(500).json({ error: "Daxili server xətası", code: "internal_error", detail: message });
+    res.status(500).json({ error: "Daxili server xətası", code: "internal_error", ...(isProduction ? {} : { detail: message }) });
   });
 
   return app;

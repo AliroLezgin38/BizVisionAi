@@ -1,16 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { Document, Packer, Paragraph, TextRun, HeadingLevel } from "docx";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { getReference } from "../db/reference.js";
 import { handler, parse, notFound, badRequest, conflict, pageParams } from "../lib/http.js";
-import { requireOrg, requireRole, audit } from "../lib/auth.js";
+import { requireOrg, requirePlatformAdmin, requireRole, audit } from "../lib/auth.js";
+import { fireWebhooks } from "../lib/util.js";
 import { nowIso, todayIso, formatAzDate, isValidIso } from "../lib/dates.js";
 import { percent, toQepik, formatQepik } from "../lib/money.js";
-import { getProfile, nextInvoiceNumber } from "../lib/store.js";
-import { renderInvoicePdf, PdfBuilder } from "../lib/pdf.js";
+import { getProfile, nextContractNumber, nextInvoiceNumber } from "../lib/store.js";
 import {
   buildInvoiceXml,
   invoiceXmlFilename,
@@ -138,6 +137,16 @@ export const DEFAULT_TEMPLATES = [
   },
 ];
 
+interface TemplateRow {
+  id: string;
+  code: string;
+  name: string;
+  body_md: string;
+  status: string;
+  version: number;
+  legal_ref: string;
+}
+
 export function fillTemplate(body: string, values: Record<string, string>): string {
   return body.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/g, (_match, key: string) => values[key] ?? `{{${key}}}`);
 }
@@ -146,50 +155,62 @@ export function documentsRoutes(db: Db): Router {
   const router = Router();
 
   // ---------------- Contract templates ----------------
+  const templates = db.collection<TemplateRow>("contract_templates");
+
+  /** The newest approved version; a pending draft never replaces it. */
+  const approvedTemplate = (code: string) => templates.findOne({ code, status: "approved" }, { sort: { version: -1 } });
+
   router.get(
     "/contracts/templates",
     handler(async (req, res) => {
       requireOrg(req);
-      const rows = await db.collection<any>("contract_templates").find({});
-      rows.sort((a: any, b: any) => (a.name < b.name ? -1 : 1));
-      const variables = await getReference(db, "contract_variables");
-      res.json({ templates: rows.map((r: any) => ({ id: r.id, code: r.code, name: r.name, status: r.status, version: r.version, legal_ref: r.legal_ref, updated_at: r.updated_at })), variables });
+      const rows = await templates.find(
+        { status: "approved" },
+        { sort: { name: 1, version: -1 }, projection: { id: 1, code: 1, name: 1, status: 1, version: 1, legal_ref: 1, updated_at: 1 } },
+      );
+      const newest = new Map<string, TemplateRow>();
+      for (const row of rows) if ((newest.get(row.code)?.version ?? 0) < row.version) newest.set(row.code, row);
+      res.json({ templates: [...newest.values()], variables: await getReference(db, "contract_variables") });
     }),
   );
 
   router.get(
     "/contracts/templates/:code",
     handler(async (req, res) => {
-      requireOrg(req);
-      const all = await db.collection<any>("contract_templates").find({ code: req.params.code });
-      all.sort((a: any, b: any) => (b.version ?? 0) - (a.version ?? 0));
-      const row = all[0] ?? null;
-      if (!row) throw notFound("Şablon tapılmadı");
-      res.json({ template: row, variables: await getReference(db, "contract_variables") });
+      const auth = requireOrg(req);
+      const code = String(req.params.code);
+      const template = auth.platformAdmin
+        ? await templates.findOne({ code }, { sort: { version: -1 } })
+        : await approvedTemplate(code);
+      if (!template) throw notFound("Şablon tapılmadı");
+      res.json({ template, variables: await getReference(db, "contract_variables") });
     }),
   );
 
   router.post(
     "/contracts/templates",
     handler(async (req, res) => {
-      requireRole(req, "admin");
+      const auth = requirePlatformAdmin(req);
       const body = parse(
         z.object({
-          code: z.string().min(2).max(60),
-          name: z.string().min(2).max(200),
-          body: z.string().min(20),
-          legalRef: z.string().max(200).default(""),
+          code: z.string().regex(/^[a-z0-9_]{2,60}$/, "Kod kiçik latın hərfləri, rəqəm və _ ola bilər"),
+          name: z.string().trim().min(2).max(200),
+          body: z.string().min(20, "Şablon mətni çox qısadır").max(60_000),
+          legalRef: z.string().trim().max(200).default(""),
         }),
         req.body,
       );
-      const existing = await db.collection<any>("contract_templates").find({ code: body.code });
-      const maxVersion = existing.reduce((m: number, r: any) => Math.max(m, r.version ?? 0), 0);
-      const version = maxVersion + 1;
+      const variables = await getReference<string>(db, "contract_variables");
+      const unknown = [...body.body.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)].map((match) => match[1]).filter((name) => !variables.includes(name));
+      if (unknown.length) throw badRequest(`Naməlum dəyişən: ${[...new Set(unknown)].join(", ")}`);
+      const latest = await templates.findOne({ code: body.code }, { sort: { version: -1 } });
+      const version = (latest?.version ?? 0) + 1;
       const id = randomUUID();
       await db.collection("contract_templates").insertOne({
-        id, code: body.code, name: body.name, body_md: body.body, variables: JSON.stringify(await getReference(db, "contract_variables")),
-        status: "pending", version, legal_ref: body.legalRef, updated_at: nowIso(),
+        id, code: body.code, name: body.name, body_md: body.body, variables: JSON.stringify(variables),
+        status: "pending", version, legal_ref: body.legalRef, created_by: auth.userId, updated_at: nowIso(),
       });
+      await audit(db, req, "template.create", "contract_template", id, { code: body.code, version });
       res.status(201).json({ id, version, status: "pending" });
     }),
   );
@@ -197,22 +218,32 @@ export function documentsRoutes(db: Db): Router {
   router.post(
     "/contracts/templates/:id/approve",
     handler(async (req, res) => {
-      const auth = requireRole(req, "admin");
-      await db.collection("contract_templates").updateOne({ id: req.params.id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
+      const auth = requirePlatformAdmin(req);
+      const id = String(req.params.id);
+      const updated = await templates.updateOne({ id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
+      if (!updated) throw notFound("Şablon tapılmadı");
+      await audit(db, req, "template.approve", "contract_template", id);
       res.json({ ok: true });
     }),
   );
 
+  // ---------------- Contracts ----------------
   router.get(
     "/contracts",
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { limit, offset } = pageParams(req);
-      const all = await db.collection<any>("contracts").find({ org_id: auth.orgId });
-      all.sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1));
-      const total = all.length;
-      const rows = all.slice(offset, offset + limit).map((r: any) => ({ id: r.id, number: r.number, title: r.title, counterparty_name: r.counterparty_name, amount: r.amount, status: r.status, created_at: r.created_at }));
-      res.json({ contracts: rows, total });
+      const filter = { org_id: auth.orgId };
+      const [contracts, total] = await Promise.all([
+        db.collection("contracts").find(filter, {
+          sort: { created_at: -1 },
+          skip: offset,
+          limit,
+          projection: { id: 1, number: 1, title: 1, counterparty_name: 1, amount: 1, status: 1, created_at: 1 },
+        }),
+        db.collection("contracts").countDocuments(filter),
+      ]);
+      res.json({ contracts, total });
     }),
   );
 
@@ -222,49 +253,44 @@ export function documentsRoutes(db: Db): Router {
       const auth = requireRole(req, "accountant");
       const body = parse(
         z.object({
-          templateCode: z.string().min(2),
-          counterpartyId: z.string().optional(),
-          amount: z.number().min(0).default(0),
-          subject: z.string().max(400).default(""),
-          paymentTerms: z.string().max(200).default("bank köçürməsi ilə 10 bank günü ərzində"),
-          term: z.string().max(200).default("30 təqvim günü"),
-          extra: z.record(z.string()).default({}),
+          templateCode: z.string().min(2).max(60),
+          counterpartyId: z.string().min(1, "Qarşı tərəfi seçin"),
+          counterpartyAddress: z.string().trim().max(300).default(""),
+          amount: z.number().min(0.01, "Müqavilənin məbləğini yazın").max(1e10),
+          subject: z.string().trim().min(3, "Müqavilənin predmetini yazın").max(400),
+          paymentTerms: z.string().trim().min(2, "Ödəniş şərtini yazın").max(200).default("bank köçürməsi ilə 10 bank günü ərzində"),
+          term: z.string().trim().min(1, "Müddəti yazın").max(200).default("30 təqvim günü"),
+          place: z.string().trim().max(80).default("Bakı"),
         }),
         req.body,
       );
-      const profile = await getProfile(db, auth.orgId);
+      const [profile, template, counterparty] = await Promise.all([
+        getProfile(db, auth.orgId),
+        approvedTemplate(body.templateCode),
+        db.collection<{ name: string; voen: string }>("counterparties").findOne({ id: body.counterpartyId, org_id: auth.orgId }),
+      ]);
       if (!profile) throw notFound("Biznes profili tapılmadı");
-      const tmplAll = await db.collection<any>("contract_templates").find({ code: body.templateCode });
-      tmplAll.sort((a: any, b: any) => (b.version ?? 0) - (a.version ?? 0));
-      const template = tmplAll[0] ? { id: tmplAll[0].id, code: tmplAll[0].code, name: tmplAll[0].name, body_md: tmplAll[0].body_md, status: tmplAll[0].status } : null;
-      if (!template) throw notFound("Şablon tapılmadı");
-      if (template.status !== "approved") {
-        throw badRequest("Bu şablon ekspert tərəfindən təsdiqlənməyib");
-      }
-      const cpDoc = body.counterpartyId ? await db.collection<any>("counterparties").findOne({ id: body.counterpartyId, org_id: auth.orgId }) : null;
-      const counterparty = cpDoc ? { name: cpDoc.name, voen: cpDoc.voen } : null;
+      if (!template) throw badRequest("Təsdiqlənmiş şablon tapılmadı");
+      if (!counterparty) throw badRequest("Qarşı tərəfi seçin");
 
-      const count = await db.collection("contracts").countDocuments({ org_id: auth.orgId });
-      const number = `BVM-${todayIso().slice(0, 4)}-${String(count + 1).padStart(4, "0")}`;
-      const amountQepik = toQepik(body.amount);
-
+      const number = await nextContractNumber(db, auth.orgId);
+      const amount = toQepik(body.amount);
       const values: Record<string, string> = {
         muqavile_nomresi: number,
         tarix: formatAzDate(todayIso()),
-        yer: "Bakı",
+        yer: body.place || "Bakı",
         satici: profile.legal_name,
         satici_voen: profile.voen,
         satici_unvan: profile.address || "—",
-        alici: counterparty?.name ?? "Qarşı tərəf",
-        alici_voen: counterparty?.voen ?? "—",
-        alici_unvan: "—",
-        predmet: body.subject || "tərəflərin razılaşdırdığı mal və xidmətlər",
-        mebleg: formatQepik(amountQepik),
-        edv_qeyd: profile.tax_mode === "vat" ? " (ƏDV daxil)" : " (ƏDV-dən azad)",
+        alici: counterparty.name,
+        alici_voen: counterparty.voen,
+        alici_unvan: body.counterpartyAddress || "—",
+        predmet: body.subject,
+        mebleg: formatQepik(amount),
+        edv_qeyd: profile.tax_mode === "vat" ? " (ƏDV daxil)" : " (ƏDV-siz: satıcı ƏDV ödəyicisi deyil)",
         odenis_seraiti: body.paymentTerms,
         muddet: body.term,
         gecikme_faiz: "0.1",
-        ...body.extra,
       };
       const rendered = fillTemplate(template.body_md, values);
       const id = randomUUID();
@@ -274,9 +300,9 @@ export function documentsRoutes(db: Db): Router {
         template_id: template.id,
         number,
         title: template.name,
-        counterparty_id: body.counterpartyId ?? null,
-        counterparty_name: counterparty?.name ?? "",
-        amount: amountQepik,
+        counterparty_id: body.counterpartyId,
+        counterparty_name: counterparty.name,
+        amount,
         variables: JSON.stringify(values),
         body_md: rendered,
         status: "draft",
@@ -284,7 +310,7 @@ export function documentsRoutes(db: Db): Router {
         created_at: nowIso(),
       });
       await audit(db, req, "contract.create", "contract", id, { template: template.code });
-      res.status(201).json({ id, number, body: rendered });
+      res.status(201).json({ id, number, title: template.name, body: rendered });
     }),
   );
 
@@ -303,9 +329,22 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(z.object({ status: z.enum(["draft", "pending", "signed"]) }), req.body);
-      const row = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
-      if (!row) throw notFound("Müqavilə tapılmadı");
-      await db.collection("contracts").updateOne({ id: req.params.id }, { $set: { status: body.status } });
+      const updated = await db
+        .collection("contracts")
+        .updateOne({ id: req.params.id, org_id: auth.orgId }, { $set: { status: body.status } });
+      if (!updated) throw notFound("Müqavilə tapılmadı");
+      await audit(db, req, "contract.status", "contract", String(req.params.id), body);
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    "/contracts/:id",
+    handler(async (req, res) => {
+      const auth = requireRole(req, "accountant");
+      const removed = await db.collection("contracts").deleteMany({ id: req.params.id, org_id: auth.orgId, status: { $ne: "signed" } });
+      if (!removed) throw badRequest("Müqavilə tapılmadı və ya artıq imzalanıb — imzalanmış müqavilə silinmir");
+      await audit(db, req, "contract.delete", "contract", String(req.params.id));
       res.json({ ok: true });
     }),
   );
@@ -317,6 +356,7 @@ export function documentsRoutes(db: Db): Router {
       const r = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
       const row = r ? { title: r.title, number: r.number, body_md: r.body_md, created_at: r.created_at } : null;
       if (!row) throw notFound("Müqavilə tapılmadı");
+      const { PdfBuilder } = await import("../lib/pdf.js");
       const pdf = new PdfBuilder();
       pdf.text(row.title, 15, "#111A36");
       pdf.text(`${row.number} · ${formatAzDate(row.created_at.slice(0, 10))}`, 9, "#6B7385");
@@ -345,7 +385,8 @@ export function documentsRoutes(db: Db): Router {
       const r2 = await db.collection<any>("contracts").findOne({ id: req.params.id, org_id: auth.orgId });
       const row = r2 ? { title: r2.title, number: r2.number, body_md: r2.body_md } : null;
       if (!row) throw notFound("Müqavilə tapılmadı");
-      const paragraphs: Paragraph[] = [new Paragraph({ text: row.title, heading: HeadingLevel.HEADING_1 })];
+      const { Document, HeadingLevel, Packer, Paragraph, TextRun } = await import("docx");
+      const paragraphs: InstanceType<typeof Paragraph>[] = [new Paragraph({ text: row.title, heading: HeadingLevel.HEADING_1 })];
       for (const block of row.body_md.split("\n")) {
         const line = block.replace(/\*\*/g, "").trimEnd();
         if (!line) {
@@ -374,19 +415,28 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { limit, offset } = pageParams(req);
-      const allInv = await db.collection<any>("invoices").find({ org_id: auth.orgId });
-      allInv.sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1));
-      const total = allInv.length;
-      const rows = allInv.slice(offset, offset + limit).map((r: any) => ({
-        id: r.id, kind: r.kind, series: r.series, number: r.number, issued_at: r.issued_at,
-        counterparty_name: r.counterparty_name, counterparty_voen: r.counterparty_voen,
-        net_total: r.net_total, vat_total: r.vat_total, gross_total: r.gross_total, status: r.status,
-      }));
-      const totals = { gross: allInv.reduce((a: number, r: any) => a + (r.gross_total ?? 0), 0), vat: allInv.reduce((a: number, r: any) => a + (r.vat_total ?? 0), 0) };
+      const filter = { org_id: auth.orgId };
+      // Cancelled invoices are listed but not counted.
+      const counted = (field: string) => ({ $sum: { $cond: [{ $eq: ["$status", "cancelled"] }, 0, field] } });
+      const [invoices, [totals]] = await Promise.all([
+        db.collection("invoices").find(filter, {
+          sort: { created_at: -1, number: -1 },
+          skip: offset,
+          limit,
+          projection: {
+            id: 1, kind: 1, series: 1, number: 1, issued_at: 1, counterparty_name: 1, counterparty_voen: 1,
+            net_total: 1, vat_total: 1, gross_total: 1, status: 1,
+          },
+        }),
+        db.collection("invoices").aggregate<{ count: number; gross: number; vat: number }>([
+          { $match: filter },
+          { $group: { _id: null, count: { $sum: 1 }, gross: counted("$gross_total"), vat: counted("$vat_total") } },
+        ]),
+      ]);
       res.json({
-        invoices: rows,
-        total: total,
-        totals: { gross: Number(totals?.gross ?? 0), vat: Number(totals?.vat ?? 0) },
+        invoices,
+        total: totals?.count ?? 0,
+        totals: { gross: totals?.gross ?? 0, vat: totals?.vat ?? 0 },
         kinds: INVOICE_KINDS,
       });
     }),
@@ -401,7 +451,7 @@ export function documentsRoutes(db: Db): Router {
           kind: z.enum(["default", "advance", "credit"]).default("default"),
           counterpartyId: z.string().optional(),
           buyerName: z.string().max(200).default(""),
-          buyerVoen: z.string().max(20).default(""),
+          buyerVoen: z.string().regex(/^(\d{10})?$/, "Alıcının VÖEN-i 10 rəqəmdən ibarət olmalıdır").default(""),
           issuedAt: z.string().refine(isValidIso, "Tarix düzgün deyil").optional(),
           operationDate: z.string().refine(isValidIso, "Tarix düzgün deyil").optional(),
           note: z.string().max(500).default(""),
@@ -415,10 +465,11 @@ export function documentsRoutes(db: Db): Router {
                 unit: z.string().max(30).default("ədəd"),
                 qty: z.number().min(0.001),
                 unitPrice: z.number().min(0),
-                vatRate: z.number().min(0).max(100).default(18),
+                vatRate: z.number().min(0).max(100).optional(),
               }),
             )
-            .min(1),
+            .min(1, "Ən azı bir sətir əlavə edin")
+            .max(200),
         }),
         req.body,
       );
@@ -437,8 +488,9 @@ export function documentsRoutes(db: Db): Router {
       const number = await nextInvoiceNumber(db, auth.orgId, series);
 
       const prepared = body.lines.map((line, index) => {
+        const vatRate = line.vatRate ?? (profile.tax_mode === "vat" ? 18 : 0);
         const net = toQepik(line.qty * line.unitPrice);
-        const vat = percent(net, line.vatRate);
+        const vat = percent(net, vatRate);
         return {
           ordinal: index + 1,
           description: line.description,
@@ -447,7 +499,7 @@ export function documentsRoutes(db: Db): Router {
           qty: line.qty,
           unitPrice: toQepik(line.unitPrice),
           net,
-          vatRate: line.vatRate,
+          vatRate,
           vat,
           gross: net + vat,
         };
@@ -477,8 +529,8 @@ export function documentsRoutes(db: Db): Router {
         created_at: nowIso(),
       });
 
-      for (const line of prepared) {
-        await db.collection("invoice_lines").insertOne({
+      await db.collection("invoice_lines").insertMany(
+        prepared.map((line) => ({
           id: randomUUID(),
           invoice_id: invoiceId,
           ordinal: line.ordinal,
@@ -491,9 +543,12 @@ export function documentsRoutes(db: Db): Router {
           vat_rate: line.vatRate,
           vat_amount: line.vat,
           gross: line.gross,
-        });
-      }
-      await audit(db, req, "invoice.create", "invoice", invoiceId, { number, gross: netTotal + vatTotal });
+        })),
+      );
+      await Promise.all([
+        audit(db, req, "invoice.create", "invoice", invoiceId, { number, gross: netTotal + vatTotal }),
+        fireWebhooks(db, auth.orgId, "invoice.created", { id: invoiceId, series, number, net: netTotal, vat: vatTotal, gross: netTotal + vatTotal }),
+      ]);
       res.status(201).json({ id: invoiceId, number, netTotal, vatTotal, grossTotal: netTotal + vatTotal });
     }),
   );
@@ -519,7 +574,10 @@ export function documentsRoutes(db: Db): Router {
       );
       const invoice = await db.collection<any>("invoices").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!invoice) throw notFound("Qaimə tapılmadı");
-      await db.collection("invoices").updateOne({ id: invoice.id }, { $set: { status: body.status } });
+      const allowed: Record<string, string[]> = { draft: ["issued", "cancelled"], issued: ["confirmed", "cancelled"], confirmed: ["cancelled"] };
+      if (!allowed[invoice.status]?.includes(body.status)) throw badRequest("Qaimənin statusu bu ardıcıllıqla dəyişdirilə bilməz");
+      await db.collection("invoices").updateOne({ id: invoice.id, org_id: auth.orgId }, { $set: { status: body.status } });
+      await audit(db, req, "invoice.status", "invoice", invoice.id, body);
       res.json({ ok: true });
     }),
   );
@@ -530,10 +588,12 @@ export function documentsRoutes(db: Db): Router {
       const auth = requireRole(req, "accountant");
       const invoice = await db.collection<any>("invoices").findOne({ id: req.params.id, org_id: auth.orgId });
       if (!invoice) throw notFound("Qaimə tapılmadı");
-      if (invoice.status === "issued" || invoice.status === "confirmed") {
-        throw badRequest("Verilmiş qaimə silinmir; ləğv əməliyyatından istifadə edin");
-      }
-      await db.collection("invoices").deleteMany({ id: req.params.id });
+      if (invoice.status !== "draft") throw badRequest("Yalnız qaralama silinir; verilmiş qaiməni ləğv edin");
+      await Promise.all([
+        db.collection("invoices").deleteMany({ id: invoice.id, org_id: auth.orgId }),
+        db.collection("invoice_lines").deleteMany({ invoice_id: invoice.id }),
+        audit(db, req, "invoice.delete", "invoice", invoice.id, { number: invoice.number }),
+      ]);
       res.json({ ok: true });
     }),
   );
@@ -588,7 +648,6 @@ export function documentsRoutes(db: Db): Router {
 
       const xml = buildInvoiceXml(input);
       const filename = invoiceXmlFilename(invoice);
-      await db.collection("invoices").updateOne({ id: invoice.id }, { $set: { xml } });
       await audit(db, req, "invoice.xml", "invoice", invoice.id, { filename });
       res.setHeader("content-type", "application/xml; charset=utf-8");
       res.setHeader("content-disposition", `attachment; filename="${filename}"`);
@@ -601,6 +660,7 @@ export function documentsRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireOrg(req);
       const { invoice, lines, profile } = await loadInvoice(auth.orgId, String(req.params.id));
+      const { renderInvoicePdf } = await import("../lib/pdf.js");
       const buffer = await renderInvoicePdf({
         seller: { name: profile.legal_name, voen: profile.voen, address: profile.address },
         buyer: { name: invoice.counterparty_name, voen: invoice.counterparty_voen, address: "" },
@@ -639,19 +699,21 @@ export function documentsRoutes(db: Db): Router {
 
 export async function seedContractTemplates(db: Db): Promise<void> {
   const variables = JSON.stringify(await getReference(db, "contract_variables"));
-  for (const template of DEFAULT_TEMPLATES) {
-    const existing = await db.collection<any>("contract_templates").findOne({ code: template.code });
-    if (existing) continue;
-    await db.collection("contract_templates").insertOne({
-      id: randomUUID(),
-      code: template.code,
-      name: template.name,
-      body_md: template.body,
-      variables,
-      status: "approved",
-      version: 1,
-      legal_ref: template.legalRef,
-      updated_at: nowIso(),
-    });
-  }
+  const templates = db.collection("contract_templates");
+  await Promise.all(
+    DEFAULT_TEMPLATES.map(async (template) => {
+      if (await templates.findOne({ code: template.code })) return;
+      await templates.insertIfMissing({
+        id: randomUUID(),
+        code: template.code,
+        name: template.name,
+        body_md: template.body,
+        variables,
+        status: "approved",
+        version: 1,
+        legal_ref: template.legalRef,
+        updated_at: nowIso(),
+      });
+    }),
+  );
 }

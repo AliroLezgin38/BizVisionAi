@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto";
 import type { Db } from "./client.js";
+import { DEMO_EMAIL } from "../env.js";
 import { hashPassword } from "../lib/auth.js";
 import { addDays, nowIso, todayIso } from "../lib/dates.js";
 import { seedOrgContent } from "./demo-data.js";
-import { ingestDocument, reindexChunksIfNeeded } from "../modules/ai/rag.js";
+import { ingestDocument } from "../modules/ai/rag.js";
 
 const KNOWLEDGE: { title: string; source: string; category: string; body: string }[] = [
   {
@@ -55,14 +56,8 @@ AI tərəfindən hazırlanan müqavilə layihəsi hüquqi məsləhət deyil; imz
 ];
 
 export async function seedKnowledge(db: Db): Promise<void> {
-  const existing = await db.collection("ai_documents").countDocuments({ org_id: null });
-  if (existing === 0) {
-    for (const doc of KNOWLEDGE) {
-      await ingestDocument(db, { orgId: null, ...doc });
-    }
-    return;
-  }
-  await reindexChunksIfNeeded(db).catch(() => 0);
+  if (await db.collection("ai_documents").countDocuments({ org_id: null })) return;
+  for (const doc of KNOWLEDGE) await ingestDocument(db, { orgId: null, ...doc });
 }
 
 interface SeedResult {
@@ -73,10 +68,8 @@ interface SeedResult {
 }
 
 export async function seedDemo(db: Db): Promise<SeedResult | null> {
-  const existing = await db.collection("organizations").countDocuments({});
-  if (existing > 0) return null;
-
-  const email = "demo@bizvision.az";
+  const email = DEMO_EMAIL;
+  if (await db.collection("users").findOne({ email })) return null;
   const password = "Demo1234";
   const userId = randomUUID();
   const orgId = randomUUID();
@@ -98,7 +91,7 @@ export async function seedDemo(db: Db): Promise<SeedResult | null> {
  * seeded before the richer generator existed.
  */
 export async function ensureDemoContent(db: Db): Promise<{ orgId: string; userId: string } | null> {
-  const user = await db.collection<any>("users").findOne({ email: "demo@bizvision.az" });
+  const user = await db.collection<any>("users").findOne({ email: DEMO_EMAIL });
   if (!user) return null;
   const membership = await db.collection<any>("memberships").findOne({ user_id: user.id });
   if (!membership) return null;

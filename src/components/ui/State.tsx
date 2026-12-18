@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { AlertCircle, Loader2, X } from "lucide-react";
 import { cx } from "../../lib/utils";
 
@@ -50,11 +50,18 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const titleId = useId();
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/50 p-4 sm:p-8">
-      <div className={cx("w-full rounded-2xl bg-white p-5 shadow-xl sm:p-6", wide ? "max-w-3xl" : "max-w-lg")}>
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx("w-full rounded-2xl bg-white p-5 shadow-xl sm:p-6", wide ? "max-w-3xl" : "max-w-lg")}>
         <div className="mb-5 flex items-center justify-between gap-4">
-          <h3 className="min-w-0 text-lg font-semibold sm:text-xl">{title}</h3>
+          <h3 id={titleId} className="min-w-0 text-lg font-semibold sm:text-xl">{title}</h3>
           <button onClick={onClose} className="rounded-lg p-2 text-muted hover:bg-surface" aria-label="Bağla">
             <X size={20} />
           </button>
@@ -75,6 +82,8 @@ export function Input({
   hint,
   min,
   step,
+  list,
+  autoComplete,
 }: {
   label: string;
   value: string | number;
@@ -85,6 +94,9 @@ export function Input({
   hint?: string;
   min?: number;
   step?: string;
+  /** id of a <datalist> with suggestions. */
+  list?: string;
+  autoComplete?: string;
 }) {
   return (
     <label className="block">
@@ -95,6 +107,8 @@ export function Input({
         required={required}
         min={min}
         step={step}
+        list={list}
+        autoComplete={autoComplete}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
         className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm outline-none focus:border-brand"

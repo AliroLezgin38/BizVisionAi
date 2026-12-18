@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { cx } from "../../lib/utils";
 
-export function Toggle({ defaultOn = false, onChange }: { defaultOn?: boolean; onChange?: (v: boolean) => void }) {
+export function Toggle({ defaultOn = false, onChange, label }: { defaultOn?: boolean; onChange?: (v: boolean) => void; label: string }) {
   const [on, setOn] = useState(defaultOn);
   return (
     <button
+      type="button"
       role="switch"
+      aria-label={label}
       aria-checked={on}
       onClick={() => { setOn(!on); onChange?.(!on); }}
       className={cx("relative h-7 w-[52px] shrink-0 rounded-full transition-colors", on ? "bg-brand" : "bg-slate-200")}

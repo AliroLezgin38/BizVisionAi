@@ -1,5 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { ZodError, type ZodTypeAny, type z } from "zod";
+import type { ZodError, z } from "zod";
 
 export class HttpError extends Error {
   status: number;
@@ -26,10 +26,13 @@ export const conflict = (message: string, details?: unknown) =>
 export const unavailable = (message: string) =>
   new HttpError(503, message, "feature_not_configured");
 
-export function parse<S extends ZodTypeAny>(schema: S, data: unknown): z.infer<S> {
+export function parse<S extends z.ZodType>(schema: S, data: unknown): z.infer<S> {
   const result = schema.safeParse(data);
   if (!result.success) {
-    throw badRequest("Məlumatlar düzgün deyil", flattenZod(result.error));
+    const details = flattenZod(result.error);
+    // Schemas written for people carry Azerbaijani messages; show the first one.
+    const custom = Object.values(details).find((message) => /[əğışçöüƏĞİŞÇÖÜ]/.test(message));
+    throw badRequest(custom ?? "Məlumatlar düzgün deyil", details);
   }
   return result.data as z.infer<S>;
 }

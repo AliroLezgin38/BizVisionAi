@@ -7,7 +7,7 @@
  */
 
 import { percent, roundHalfUp } from "../../lib/money.js";
-import { addDays, addMonths, monthRange, nextBusinessDay, quarterRange } from "../../lib/dates.js";
+import { addDays, addMonths, lastDayOfMonth, monthRange, nextBusinessDay, quarterRange, todayIso } from "../../lib/dates.js";
 
 export type TaxMode = "vat" | "simplified" | "simplified_catering" | "profit";
 
@@ -106,6 +106,13 @@ export interface SalesRow {
   vat_rate: number;
   status: string;
   occurred_on: string;
+  /** Cost of the goods sold, when known. */
+  cost?: number;
+}
+
+export interface ExpenseRow {
+  occurred_on: string;
+  amount: number;
 }
 
 export interface ObligationDraft {
@@ -183,8 +190,8 @@ export interface ProfileLike {
   employees_count: number;
 }
 
-export function activeRulesFor(mode: string): RuleDefinition[] {
-  return DEFAULT_RULES.filter((rule) => {
+export function activeRulesFor(mode: string, rules: RuleDefinition[] = DEFAULT_RULES): RuleDefinition[] {
+  return rules.filter((rule) => {
     if (rule.code === "PAYROLL_MONTHLY") return true;
     if (rule.code === "VAT_MONTHLY") return mode === "vat";
     if (rule.code === "PROFIT_ANNUAL" || rule.code === "PROFIT_QUARTERLY_ADVANCE") return mode === "profit";
@@ -198,44 +205,58 @@ export function isCancelled(status: string): boolean {
   return status === "cancelled" || status === "ləğv";
 }
 
-export function sumSales(sales: SalesRow[]): { net: number; vat: number; gross: number } {
+export function sumSales(sales: SalesRow[]): { net: number; vat: number; gross: number; cost: number } {
   let net = 0;
   let vat = 0;
+  let cost = 0;
   for (const sale of sales) {
     if (isCancelled(sale.status)) continue;
     net += sale.amount;
     vat += sale.vat_amount;
+    cost += sale.cost ?? 0;
   }
-  return { net, vat, gross: net + vat };
+  return { net, vat, gross: net + vat, cost: Math.round(cost) };
 }
 
-/** Last day of the month after `iso`, then moved to the next business day. */
+/** `dueDay` of the month after `iso`. */
 function monthlyDue(iso: string, dueDay: number): string {
-  const next = addMonths(iso, 1);
-  return nextBusinessDay(next.slice(0, 8) + `${dueDay}`.padStart(2, "0"));
+  return dueOn(addMonths(iso, 1).slice(0, 7), dueDay);
+}
+
+/** Clamps the day to the month's length, then skips weekends and holidays. */
+function dueOn(month: string, day: number): string {
+  const last = lastDayOfMonth(Number(month.slice(0, 4)), Number(month.slice(5, 7)));
+  return nextBusinessDay(`${month}-${String(Math.min(day, last)).padStart(2, "0")}`);
 }
 
 function quarterlyDue(quarterEnd: string, dueDay: number): string {
-  const next = addMonths(quarterEnd, 1);
-  return nextBusinessDay(next.slice(0, 8) + `${dueDay}`.padStart(2, "0"));
+  return dueOn(addMonths(quarterEnd, 1).slice(0, 7), dueDay);
 }
 
 /**
  * Build the obligations for one month: monthly taxes of that month plus any
  * quarterly/annual obligation whose period closes inside it.
+ *
+ * `expenses` is either the dated expense rows or one already summed figure for
+ * the period being taxed.
  */
 export function buildObligations(
   profile: ProfileLike,
   sales: SalesRow[],
-  expensesTotal: number,
+  expenses: number | ExpenseRow[],
   isoMonth: string,
+  ruleSet: RuleDefinition[] = DEFAULT_RULES,
 ): ObligationDraft[] {
   const drafts: ObligationDraft[] = [];
+  const expensesBetween = (from: string, to: string) =>
+    typeof expenses === "number"
+      ? expenses
+      : expenses.reduce((sum, row) => (row.occurred_on >= from && row.occurred_on <= to ? sum + row.amount : sum), 0);
   const { start, end } = monthRange(Number(isoMonth.slice(0, 4)), Number(isoMonth.slice(5, 7)));
   const monthSales = sales.filter((s) => s.occurred_on >= start && s.occurred_on <= end);
   const periodsLabel = `${start} – ${end}`;
 
-  const rules = activeRulesFor(profile.tax_mode);
+  const rules = activeRulesFor(profile.tax_mode, ruleSet);
 
   for (const rule of rules) {
     if (rule.code === "VAT_MONTHLY") {
@@ -283,7 +304,8 @@ export function buildObligations(
       const inQuarter = sales.filter((s) => s.occurred_on >= range.start && s.occurred_on <= range.end);
       const totals = sumSales(inQuarter);
       const payroll = payrollTotal(profile.monthly_payroll, profile.employees_count).total * 3;
-      const profit = Math.max(0, totals.net - expensesTotal - payroll);
+      const spent = expensesBetween(range.start, range.end);
+      const profit = Math.max(0, totals.net - totals.cost - spent - payroll);
       drafts.push({
         ruleCode: rule.code,
         title: rule.name,
@@ -294,7 +316,8 @@ export function buildObligations(
         computed: {
           rate: rule.rate,
           revenue: totals.net,
-          expenses: expensesTotal,
+          costOfGoods: totals.cost,
+          expenses: spent,
           payrollEstimate: payroll,
           taxableProfit: profit,
           legalRef: rule.legalRef,
@@ -308,17 +331,21 @@ export function buildObligations(
       const inYear = sales.filter((s) => s.occurred_on.startsWith(year));
       const totals = sumSales(inYear);
       const payroll = payrollTotal(profile.monthly_payroll, profile.employees_count).total * 12;
-      const profit = Math.max(0, totals.net - expensesTotal * 12 - payroll);
+      const spent = expensesBetween(`${year}-01-01`, `${year}-12-31`);
+      const profit = Math.max(0, totals.net - totals.cost - spent - payroll);
       drafts.push({
         ruleCode: rule.code,
         title: rule.name,
         periodLabel: `${year} (illik)`,
         periodStart: `${year}-01-01`,
-        dueDate: nextBusinessDay(`${Number(year) + 1}-03-31`),
+        dueDate: dueOn(`${Number(year) + 1}-${String(rule.dueMonth ?? 3).padStart(2, "0")}`, rule.dueDay),
         amountDue: percent(profit, rule.rate),
         computed: {
           rate: rule.rate,
           revenue: totals.net,
+          costOfGoods: totals.cost,
+          expenses: spent,
+          payrollEstimate: payroll,
           taxableProfit: profit,
           legalRef: rule.legalRef,
         },
@@ -362,21 +389,21 @@ export interface ReservePlan {
  */
 export function reservePlan(
   profile: ProfileLike,
-  monthlyTurnover: { month: string; net: number; vat: number }[],
+  monthlyTurnover: { month: string; net: number; vat: number; profit?: number }[],
   obligations: { due_date: string; amount_due: number }[],
+  rules: RuleDefinition[] = DEFAULT_RULES,
 ): ReservePlan {
   const recent = monthlyTurnover.slice(-3);
   const avgNet = recent.length ? Math.round(recent.reduce((sum, m) => sum + m.net, 0) / recent.length) : 0;
+  const avgProfit = recent.length
+    ? Math.max(0, Math.round(recent.reduce((sum, m) => sum + (m.profit ?? m.net), 0) / recent.length))
+    : 0;
   const avgVat = recent.length ? Math.round(recent.reduce((sum, m) => sum + m.vat, 0) / recent.length) : 0;
 
   const effectiveRate =
     profile.tax_mode === "vat"
       ? 0
-      : profile.tax_mode === "simplified_catering"
-        ? 8
-        : profile.tax_mode === "simplified"
-          ? 2
-          : 20;
+      : (activeRulesFor(profile.tax_mode, rules).find((rule) => rule.code !== "PAYROLL_MONTHLY")?.rate ?? 20);
 
   const payroll = payrollTotal(profile.monthly_payroll, profile.employees_count).total;
 
@@ -384,14 +411,14 @@ export function reservePlan(
     month: offset === 1 ? "Növbəti ay" : "Sonrakı ay",
     turnover: avgNet,
     expectedTax:
-      profile.tax_mode === "vat" ? avgVat + payroll : percent(avgNet, effectiveRate) + payroll,
+      profile.tax_mode === "vat" ? avgVat + payroll : percent(profile.tax_mode === "profit" ? avgProfit : avgNet, effectiveRate) + payroll,
   }));
 
   const base = months.reduce((sum, m) => sum + m.expectedTax, 0);
   const recommendedReserve = roundHalfUp(base * 1.1);
 
   const upcoming = obligations
-    .filter((o) => o.due_date >= new Date().toISOString().slice(0, 10))
+    .filter((o) => o.due_date >= todayIso())
     .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
 
   return {
@@ -400,7 +427,7 @@ export function reservePlan(
     basis:
       profile.tax_mode === "vat"
         ? "Son 3 ayın orta çıxış ƏDV-si + əməkhaqqı ödənişləri, 10% ehtiyat marjası ilə."
-        : `Son 3 ayın orta dövriyyəsi × ${effectiveRate}% + əməkhaqqı ödənişləri, 10% ehtiyat marjası ilə.`,
+        : `Son 3 ayın orta ${profile.tax_mode === "profit" ? "mənfəəti" : "dövriyyəsi"} × ${effectiveRate}% + əməkhaqqı ödənişləri, 10% ehtiyat marjası ilə.`,
     nextDueDate: upcoming?.due_date ?? null,
     nextDueAmount: upcoming?.amount_due ?? 0,
   };

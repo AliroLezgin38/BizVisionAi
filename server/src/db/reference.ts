@@ -55,7 +55,34 @@ export const REFERENCE_DATA: Record<string, any[]> = {
     { value: "owner", label: "Sahib", tone: "blue" },
     { value: "accountant", label: "Mühasib", tone: "green" },
     { value: "viewer", label: "İzləyici", tone: "gray" },
-    { value: "admin", label: "Platforma admini", tone: "blue" },
+  ],
+  import_fields: [
+    { kind: "sales", field: "date", label: "Tarix", required: true },
+    { kind: "sales", field: "product", label: "Məhsul", required: true },
+    { kind: "sales", field: "qty", label: "Miqdar" },
+    { kind: "sales", field: "price", label: "Vahid qiymət (ƏDV-siz)" },
+    { kind: "sales", field: "amount", label: "Məbləğ (ƏDV-siz)" },
+    { kind: "sales", field: "vat", label: "ƏDV dərəcəsi (%)" },
+    { kind: "sales", field: "vatAmount", label: "ƏDV məbləği" },
+    { kind: "sales", field: "customer", label: "Müştəri" },
+    { kind: "sales", field: "channel", label: "Kanal" },
+    { kind: "sales", field: "status", label: "Status" },
+    { kind: "products", field: "name", label: "Məhsulun adı", required: true },
+    { kind: "products", field: "sku", label: "SKU / kod" },
+    { kind: "products", field: "category", label: "Kateqoriya" },
+    { kind: "products", field: "brand", label: "Marka" },
+    { kind: "products", field: "unit", label: "Vahid" },
+    { kind: "products", field: "cost", label: "Maya dəyəri" },
+    { kind: "products", field: "price", label: "Satış qiyməti" },
+    { kind: "products", field: "stock", label: "Stok qalığı" },
+    { kind: "products", field: "minStock", label: "Minimum stok" },
+    { kind: "expenses", field: "date", label: "Tarix", required: true },
+    { kind: "expenses", field: "amount", label: "Məbləğ", required: true },
+    { kind: "expenses", field: "category", label: "Kateqoriya" },
+    { kind: "expenses", field: "description", label: "Təsvir" },
+    { kind: "counterparties", field: "name", label: "Ad", required: true },
+    { kind: "counterparties", field: "voen", label: "VÖEN", required: true },
+    { kind: "counterparties", field: "notes", label: "Qeyd" },
   ],
   assignable_roles: [
     { value: "viewer", label: "İzləyici" },
@@ -119,7 +146,7 @@ export const REFERENCE_DATA: Record<string, any[]> = {
         { method: "POST", path: "/api/v1/invoices", description: "Qaimə yaratmaq" },
       ],
       webhooks: {
-        events: ["sale.created", "invoice.created", "obligation.due", "recommendation.generated"],
+        events: ["sale.created", "sales.imported", "invoice.created", "obligation.due", "recommendation.generated"],
         signature: "x-bizvision-signature: HMAC-SHA256(body, secret)",
       },
     },
@@ -154,6 +181,7 @@ export const REFERENCE_DATA: Record<string, any[]> = {
     { value: "outputVat", label: "Çıxış ƏDV" },
     { value: "turnover", label: "Dövriyyə (baza)" },
     { value: "revenue", label: "Gəlir (baza)" },
+    { value: "costOfGoods", label: "Satılan malın mayası" },
     { value: "expenses", label: "Xərclər" },
     { value: "payrollEstimate", label: "Əməkhaqqı fondu (təxmin)" },
     { value: "taxableProfit", label: "Vergiyə cəlb olunan mənfəət" },
@@ -194,14 +222,28 @@ export const REFERENCE_DATA: Record<string, any[]> = {
 };
 
 export async function seedReference(db: Db): Promise<void> {
-  for (const [key, items] of Object.entries(REFERENCE_DATA)) {
-    await db
-      .collection("reference_data")
-      .updateOne({ key }, { $set: { key, items, updated_at: nowIso() } }, { upsert: true });
-  }
+  const updated_at = nowIso();
+  await db.collection("reference_data").bulkWrite(
+    Object.entries(REFERENCE_DATA).map(([key, items]) => ({
+      updateOne: { filter: { key }, update: { $set: { key, items, updated_at } }, upsert: true },
+    })),
+  );
+  cache = null;
 }
 
-export async function getReference<T = any>(db: Db, key: string, fallback: T[] = []): Promise<T[]> {
-  const row = await db.collection<any>("reference_data").findOne({ key });
-  return (row?.items as T[]) ?? fallback;
+const CACHE_MS = 5 * 60_000;
+let cache: { groups: Record<string, any[]>; expires: number } | null = null;
+
+/** All catalogs at once, kept in memory: they only change with a deploy. */
+export async function getReferenceGroups(db: Db): Promise<Record<string, any[]>> {
+  if (cache && cache.expires > Date.now()) return cache.groups;
+  const rows = await db.collection<{ key: string; items: any[] }>("reference_data").find({});
+  const groups = { ...REFERENCE_DATA };
+  for (const row of rows) if (Array.isArray(row.items)) groups[row.key] = row.items;
+  cache = { groups, expires: Date.now() + CACHE_MS };
+  return groups;
+}
+
+export async function getReference<T = any>(db: Db, key: string): Promise<T[]> {
+  return ((await getReferenceGroups(db))[key] ?? []) as T[];
 }

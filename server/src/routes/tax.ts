@@ -1,13 +1,13 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { handler, parse, notFound } from "../lib/http.js";
-import { requireOrg, requireRole, audit } from "../lib/auth.js";
-import { nowIso, todayIso, MONTHS_AZ } from "../lib/dates.js";
+import { requireOrg, requirePlatformAdmin, requireRole, audit } from "../lib/auth.js";
+import { isValidIso, nowIso, todayIso, MONTHS_AZ } from "../lib/dates.js";
 import { pct } from "../lib/money.js";
-import { getProfile, refreshObligations, monthlySeries } from "../lib/store.js";
+import { approvedRules, invalidateTaxRules } from "../lib/rules.js";
+import { getProfile, monthlyResults, monthlySeries, refreshObligations, taxMonthsAround, type ObligationRow } from "../lib/store.js";
 import { DEFAULT_RULES, reservePlan } from "../modules/tax/engine.js";
 
 export const DEFAULT_TAX_MODES = [
@@ -17,41 +17,52 @@ export const DEFAULT_TAX_MODES = [
   { value: "profit", label: "Mənfəət vergisi (20%)" },
 ];
 
+const monthOf = (value: unknown) => (isValidIso(`${value}-01`) ? String(value) : todayIso().slice(0, 7));
+
+function parseComputed(raw: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** Adds the legal basis shown next to each obligation. */
+const withLegalRef = (row: ObligationRow) => ({ ...row, legal_ref: parseComputed(row.computed)?.legalRef ?? null });
+
 export function taxRoutes(db: Db): Router {
   const router = Router();
+
+  async function orgProfile(req: Request) {
+    const { orgId } = requireOrg(req);
+    const profile = await getProfile(db, orgId);
+    if (!profile) throw notFound("Biznes profili tapılmadı");
+    return { orgId, profile };
+  }
 
   router.get(
     "/tax/calendar",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const month = /^\d{4}-\d{2}$/.test(String(req.query.month ?? ""))
-        ? String(req.query.month)
-        : todayIso().slice(0, 7);
-      const start = `${month}-01`;
-
-      await refreshObligations(db, auth.orgId, profile, start);
-
-      const allObl = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
-      const obligations = allObl
-        .filter((o: any) => (o.period_start >= `${month}-01` && o.period_start <= `${month}-31`) || (o.due_date >= `${month}-01` && o.due_date <= `${month}-31`))
-        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
-      const allPending = allObl.filter((o: any) => o.status !== "paid").sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
-      const summaryRow = allObl.filter((o: any) => o.status !== "paid" && String(o.due_date).slice(0, 7) === month).reduce((a: number, o: any) => a + (o.amount_due ?? 0), 0);
-      const paidRows = allObl.filter((o: any) => o.status === "paid" && String(o.due_date).slice(0, 7) === month);
-      const paidTotal = paidRows.reduce((a: number, o: any) => a + (o.amount_due ?? 0), 0);
+      const { orgId, profile } = await orgProfile(req);
+      const today = todayIso();
+      const month = monthOf(req.query.month);
+      const all = await refreshObligations(db, orgId, profile, taxMonthsAround(month));
+      const unpaid = all.filter((row) => row.status !== "paid");
+      const dueThisMonth = all.filter((row) => row.due_date.startsWith(month));
+      const paid = dueThisMonth.filter((row) => row.status === "paid");
+      const total = (rows: ObligationRow[]) => rows.reduce((sum, row) => sum + row.amount_due, 0);
 
       res.json({
         month,
         taxMode: profile.tax_mode,
-        obligations,
-        upcoming: allPending.slice(0, 6),
+        // Everything accruing in or payable during the month, including the open quarter.
+        obligations: all.filter((row) => row.period_start <= `${month}-31` && row.due_date >= `${month}-01`).map(withLegalRef),
+        upcoming: unpaid.filter((row) => row.due_date >= today).slice(0, 6).map(withLegalRef),
         summary: {
-          monthTotal: summaryRow,
-          paidTotal,
-          paidCount: paidRows.length,
-          overdue: allPending.filter((row: any) => String(row.due_date) < todayIso()).length,
+          monthTotal: total(dueThisMonth) - total(paid),
+          paidTotal: total(paid),
+          paidCount: paid.length,
+          overdue: unpaid.filter((row) => row.due_date < today && row.amount_due > 0).length,
         },
       });
     }),
@@ -60,125 +71,83 @@ export function taxRoutes(db: Db): Router {
   router.get(
     "/tax/months",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
+      const { orgId, profile } = await orgProfile(req);
+      const currentMonth = todayIso().slice(0, 7);
+      const currentYear = Number(currentMonth.slice(0, 4));
+      const requested = Number(req.query.year);
+      const year = Number.isInteger(requested) && requested >= 2000 && requested <= 2100 ? requested : currentYear;
 
-      const today = todayIso();
-      const currentMonth = today.slice(0, 7);
-      const requested = String(req.query.year ?? "");
-      const year = /^\d{4}$/.test(requested) ? Number(requested) : Number(today.slice(0, 4));
-      const yearStart = `${year}-01-01`;
-      const yearEnd = `${year}-12-31`;
+      const [results, saleYears] = await Promise.all([
+        monthlyResults(db, orgId, `${year}-01-01`, `${year}-12-31`),
+        db.collection("sales").aggregate<{ _id: string }>([
+          { $match: { org_id: orgId, status: { $ne: "cancelled" } } },
+          { $group: { _id: { $substrBytes: ["$occurred_on", 0, 4] } } },
+        ]),
+      ]);
+      const byMonth = new Map(results.map((row) => [row.month, row]));
 
-      const salesAll = await db.collection<any>("sales").find({ org_id: auth.orgId });
-      const yearsSet = new Set(salesAll.filter((s: any) => s.status !== "cancelled").map((s: any) => String(s.occurred_on).slice(0, 4)));
-      const availableYears = [...new Set([...yearsSet, today.slice(0, 4)])].map(Number).sort((a, b) => b - a);
+      // Imported history can change any past month, so every active month is checked.
+      const active = results.map((row) => row.month).filter((month) => month <= currentMonth);
+      if (year === currentYear) active.push(currentMonth);
+      const all = await refreshObligations(db, orgId, profile, active);
 
-      // sales by month
-      const salesByMonth = new Map<string, { month: string; net: number; vat: number; cogs: number; orders: number }>();
-      const products = await db.collection<any>("products").find({ org_id: auth.orgId });
-      const productMap = new Map(products.map((p: any) => [p.id, p]));
-      for (const s of salesAll) {
-        if (s.status === "cancelled") continue;
-        if (s.occurred_on < yearStart || s.occurred_on > yearEnd) continue;
-        const m = String(s.occurred_on).slice(0, 7);
-        const cur = salesByMonth.get(m) ?? { month: m, net: 0, vat: 0, cogs: 0, orders: 0 };
-        cur.net += s.amount ?? 0;
-        cur.vat += s.vat_amount ?? 0;
-        cur.cogs += (s.qty ?? 0) * (productMap.get(s.product_id)?.cost_price ?? 0);
-        cur.orders += 1;
-        salesByMonth.set(m, cur);
-      }
-      const expensesAll = await db.collection<any>("expenses").find({ org_id: auth.orgId });
-      const expenseByMonth = new Map<string, number>();
-      for (const e of expensesAll) {
-        if (e.occurred_on < yearStart || e.occurred_on > yearEnd) continue;
-        const m = String(e.occurred_on).slice(0, 7);
-        expenseByMonth.set(m, (expenseByMonth.get(m) ?? 0) + (e.amount ?? 0));
-      }
-
-      // Only the current month can change since the last run; earlier months are already persisted.
-      const refreshMonth = year < Number(currentMonth.slice(0, 4))
-        ? `${year}-12-01`
-        : year > Number(currentMonth.slice(0, 4))
-          ? null
-          : `${currentMonth}-01`;
-      if (refreshMonth) await refreshObligations(db, auth.orgId, profile, refreshMonth);
-
-      const oblAll = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
-      const obligations = oblAll.filter((o: any) => String(o.period_start).slice(0, 4) === String(year));
-      const obligationsByMonth = new Map<string, any[]>();
-      for (const row of obligations) {
-        const key = row.period_start.slice(0, 7);
-        const list = obligationsByMonth.get(key) ?? [];
-        list.push(row);
-        obligationsByMonth.set(key, list);
-      }
-
-      const months = Array.from({ length: 12 }, (_, index) => {
+      const months = MONTHS_AZ.map((name, index) => {
         const month = `${year}-${String(index + 1).padStart(2, "0")}`;
-        const sales = salesByMonth.get(month);
-        const net = Number(sales?.net ?? 0);
-        const vat = Number(sales?.vat ?? 0);
-        const cogs = Number(sales?.cogs ?? 0);
-        const expenses = expenseByMonth.get(month) ?? 0;
-        const rows = (obligationsByMonth.get(month) ?? []).map((row: any) => {
-          let computed: Record<string, unknown> | null = null;
-          if (row.computed) {
-            try { computed = JSON.parse(row.computed) as Record<string, unknown>; } catch { computed = null; }
-          }
-          return {
-            id: row.id,
-            ruleCode: row.rule_code,
-            title: row.title,
-            periodLabel: row.period_label,
-            dueDate: row.due_date,
-            amountDue: Number(row.amount_due),
-            status: row.status,
-            legalRef: typeof computed?.legalRef === "string" ? computed.legalRef : null,
-            computed,
-          };
-        });
-        const taxTotal = rows.reduce((sum: number, row: any) => sum + row.amountDue, 0);
-        const paid = rows.filter((row: any) => row.status === "paid").reduce((sum: number, row: any) => sum + row.amountDue, 0);
-        const profit = net - cogs - expenses;
+        const result = byMonth.get(month);
+        const { net = 0, vat = 0, cogs = 0, orders = 0, expense: expenses = 0, profit = 0 } = result ?? {};
+        const obligations = all
+          .filter((row) => row.period_start.startsWith(month))
+          .map((row) => {
+            const computed = parseComputed(row.computed);
+            return {
+              id: row.id,
+              ruleCode: row.rule_code,
+              title: row.title,
+              periodLabel: row.period_label,
+              dueDate: row.due_date,
+              amountDue: row.amount_due,
+              status: row.status,
+              legalRef: typeof computed?.legalRef === "string" ? computed.legalRef : null,
+              computed,
+            };
+          });
+        const tax = obligations.reduce((sum, row) => sum + row.amountDue, 0);
+        const paid = obligations.reduce((sum, row) => (row.status === "paid" ? sum + row.amountDue : sum), 0);
         return {
           month,
-          label: `${MONTHS_AZ[index]} ${year}`,
-          hasActivity: net !== 0 || expenses !== 0 || rows.length > 0,
-          sales: { net, vat, gross: net + vat, cogs, orders: Number(sales?.orders ?? 0) },
+          label: `${name} ${year}`,
+          hasActivity: net !== 0 || expenses !== 0 || obligations.length > 0,
+          sales: { net, vat, gross: net + vat, cogs, orders },
           expenses,
           profit,
           margin: pct(profit, net),
-          obligations: rows,
-          totals: { tax: taxTotal, paid, pending: taxTotal - paid },
+          obligations,
+          totals: { tax, paid, pending: tax - paid },
         };
       });
 
-      const activeMonths = months.filter((row) => row.hasActivity);
-      const summary = {
-        net: months.reduce((sum, row) => sum + row.sales.net, 0),
-        vat: months.reduce((sum, row) => sum + row.sales.vat, 0),
-        cogs: months.reduce((sum, row) => sum + row.sales.cogs, 0),
-        expenses: months.reduce((sum, row) => sum + row.expenses, 0),
-        tax: months.reduce((sum, row) => sum + row.totals.tax, 0),
-        paid: months.reduce((sum, row) => sum + row.totals.paid, 0),
-        pending: months.reduce((sum, row) => sum + row.totals.pending, 0),
-        months: activeMonths.length,
-        obligations: months.reduce((sum, row) => sum + row.obligations.length, 0),
-      };
-
+      const sum = (pick: (row: (typeof months)[number]) => number) => months.reduce((total, row) => total + pick(row), 0);
+      const net = sum((row) => row.sales.net);
+      const tax = sum((row) => row.totals.tax);
+      const profit = sum((row) => row.profit);
       res.json({
         year,
         taxMode: profile.tax_mode,
-        availableYears,
+        availableYears: [...new Set([currentYear, ...saleYears.map((row) => Number(row._id))])].sort((a, b) => b - a),
         months,
         summary: {
-          ...summary,
-          profit: summary.net - summary.cogs - summary.expenses,
-          margin: pct(summary.net - summary.cogs - summary.expenses, summary.net),
-          effectiveRate: summary.net > 0 ? pct(summary.tax, summary.net) : 0,
+          net,
+          vat: sum((row) => row.sales.vat),
+          cogs: sum((row) => row.sales.cogs),
+          expenses: sum((row) => row.expenses),
+          tax,
+          paid: sum((row) => row.totals.paid),
+          pending: sum((row) => row.totals.pending),
+          months: months.filter((row) => row.hasActivity).length,
+          obligations: sum((row) => row.obligations.length),
+          profit,
+          margin: pct(profit, net),
+          effectiveRate: pct(tax, net),
         },
       });
     }),
@@ -187,31 +156,24 @@ export function taxRoutes(db: Db): Router {
   router.get(
     "/tax/reserve",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const series = await monthlySeries(db, auth.orgId, 6);
-      const oblAll = await db.collection<any>("tax_obligations").find({ org_id: auth.orgId });
-      const obligations = oblAll.filter((o: any) => o.status !== "paid").map((o: any) => ({ due_date: o.due_date, amount_due: o.amount_due }));
-      const plan = reservePlan(profile, series, obligations);
-      res.json({ reserve: plan, taxMode: profile.tax_mode });
+      const { orgId, profile } = await orgProfile(req);
+      const [series, obligations, rules] = await Promise.all([
+        monthlySeries(db, orgId, 6),
+        db.collection<ObligationRow>("tax_obligations").find({ org_id: orgId, status: { $ne: "paid" }, amount_due: { $gt: 0 } }),
+        approvedRules(db),
+      ]);
+      res.json({ reserve: reservePlan(profile, series, obligations, rules), taxMode: profile.tax_mode });
     }),
   );
 
   router.post(
     "/tax/recompute",
     handler(async (req, res) => {
-      const auth = requireRole(req, "accountant");
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const month = /^\d{4}-\d{2}$/.test(String(req.body?.month ?? ""))
-        ? String(req.body.month)
-        : todayIso().slice(0, 7);
-      await refreshObligations(db, auth.orgId, profile, `${month}-01`);
-      const rows = (await db.collection<any>("tax_obligations").find({ org_id: auth.orgId }))
-        .filter((o: any) => String(o.due_date).slice(0, 7) === month)
-        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1));
-      res.json({ obligations: rows });
+      requireRole(req, "accountant");
+      const { orgId, profile } = await orgProfile(req);
+      const month = monthOf(req.body?.month);
+      const all = await refreshObligations(db, orgId, profile, taxMonthsAround(month));
+      res.json({ obligations: all.filter((row) => row.due_date.startsWith(month)) });
     }),
   );
 
@@ -220,63 +182,79 @@ export function taxRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(z.object({ status: z.enum(["pending", "paid"]) }), req.body);
-      const obligation = await db.collection<any>("tax_obligations").findOne({ id: req.params.id, org_id: auth.orgId });
-      if (!obligation) throw notFound("Öhdəlik tapılmadı");
-      await db.collection("tax_obligations").updateOne({ id: obligation.id }, { $set: { status: body.status, paid_at: body.status === "paid" ? nowIso() : null } });
-      await audit(db, req, "tax.obligation.status", "tax_obligation", obligation.id, body);
+      const updated = await db
+        .collection("tax_obligations")
+        .updateOne(
+          { id: req.params.id, org_id: auth.orgId },
+          { $set: { status: body.status, paid_at: body.status === "paid" ? nowIso() : null } },
+        );
+      if (!updated) throw notFound("Öhdəlik tapılmadı");
+      await audit(db, req, "tax.obligation.status", "tax_obligation", String(req.params.id), body);
       res.json({ ok: true });
     }),
   );
 
   router.get(
+    "/tax/upcoming",
+    handler(async (req, res) => {
+      const { orgId, profile } = await orgProfile(req);
+      const today = todayIso();
+      const all = await refreshObligations(db, orgId, profile, taxMonthsAround(today.slice(0, 7)));
+      res.json({ upcoming: all.filter((row) => row.status !== "paid" && row.due_date >= today).slice(0, 12) });
+    }),
+  );
+
+  // ---------------- Rules ----------------
+  router.get(
     "/tax/rules",
     handler(async (req, res) => {
-      requireOrg(req);
-      const rows = await db.collection<any>("tax_rules").find({});
-      rows.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : (b.version - a.version)));
-      res.json({ rules: rows });
+      const auth = requireOrg(req);
+      // Drafts stay invisible to companies until an expert approves them.
+      const filter = auth.platformAdmin ? {} : { status: "approved" };
+      res.json({ rules: await db.collection("tax_rules").find(filter, { sort: { code: 1, version: -1 } }) });
     }),
   );
 
   router.post(
     "/tax/rules",
     handler(async (req, res) => {
-      requireRole(req, "admin");
+      const auth = requirePlatformAdmin(req);
       const body = parse(
         z.object({
-          code: z.string().min(2).max(60),
-          name: z.string().min(2).max(200),
-          taxMode: z.enum(["vat", "simplified", "simplified_catering", "profit"]),
-          period: z.enum(["monthly", "quarterly", "annual"]),
+          // The calculation itself is code; a version changes its rate, dates and legal basis.
+          code: z.string().refine((code) => DEFAULT_RULES.some((rule) => rule.code === code), "Belə qayda kodu yoxdur"),
           rate: z.number().min(0).max(100),
           dueDay: z.number().int().min(1).max(31),
-          dueMonth: z.number().int().min(1).max(12).nullable().optional(),
-          legalRef: z.string().max(200).default(""),
-          sourceNote: z.string().max(500).default(""),
-          notes: z.string().max(500).default(""),
+          legalRef: z.string().trim().min(3, "Hüquqi əsası göstərin").max(200),
+          sourceNote: z.string().trim().max(500).default(""),
+          notes: z.string().trim().max(500).default(""),
+          effectiveFrom: z.string().refine(isValidIso, "Tarix düzgün deyil").optional(),
         }),
         req.body,
       );
-      const existing = await db.collection<any>("tax_rules").find({ code: body.code });
-      const maxVersion = existing.reduce((m: number, r: any) => Math.max(m, r.version ?? 0), 0);
-      const version = maxVersion + 1;
+      const base = DEFAULT_RULES.find((rule) => rule.code === body.code)!;
+      const latest = await db.collection<{ version: number }>("tax_rules").findOne({ code: body.code }, { sort: { version: -1 } });
+      const version = (latest?.version ?? 0) + 1;
       const id = randomUUID();
       await db.collection("tax_rules").insertOne({
         id,
-        code: body.code,
-        name: body.name,
-        tax_mode: body.taxMode,
-        period: body.period,
+        code: base.code,
+        name: base.name,
+        tax_mode: base.taxMode,
+        period: base.period,
         rate: body.rate,
         due_day: body.dueDay,
-        due_month: body.dueMonth ?? null,
+        due_month: base.dueMonth,
         legal_ref: body.legalRef,
         source_note: body.sourceNote,
+        notes: body.notes,
         version,
         status: "pending",
-        effective_from: todayIso(),
-        notes: body.notes,
+        effective_from: body.effectiveFrom ?? todayIso(),
+        created_by: auth.userId,
+        created_at: nowIso(),
       });
+      await audit(db, req, "tax.rule.create", "tax_rule", id, { code: base.code, version });
       res.status(201).json({ id, version, status: "pending" });
     }),
   );
@@ -284,11 +262,14 @@ export function taxRoutes(db: Db): Router {
   router.post(
     "/tax/rules/:id/approve",
     handler(async (req, res) => {
-      const auth = requireRole(req, "admin");
-      const rule = await db.collection<any>("tax_rules").findOne({ id: req.params.id });
-      if (!rule) throw notFound("Qayda tapılmadı");
-      await db.collection("tax_rules").updateOne({ id: rule.id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
-      await audit(db, req, "tax.rule.approve", "tax_rule", rule.id);
+      const auth = requirePlatformAdmin(req);
+      const id = String(req.params.id);
+      const updated = await db
+        .collection("tax_rules")
+        .updateOne({ id }, { $set: { status: "approved", approved_by: auth.userId, approved_at: nowIso() } });
+      if (!updated) throw notFound("Qayda tapılmadı");
+      invalidateTaxRules();
+      await audit(db, req, "tax.rule.approve", "tax_rule", id);
       res.json({ ok: true });
     }),
   );
@@ -296,21 +277,11 @@ export function taxRoutes(db: Db): Router {
   router.get(
     "/tax/modes",
     handler(async (_req, res) => {
-      const rows = await db.collection<any>("tax_modes").find({});
-      rows.sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.value < b.value ? -1 : 1));
-      res.json({ modes: rows.map((r: any) => ({ value: r.value, label: r.label })) });
-    }),
-  );
-
-  router.get(
-    "/tax/upcoming",
-    handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const rows = (await db.collection<any>("tax_obligations").find({ org_id: auth.orgId }))
-        .filter((o: any) => o.status !== "paid")
-        .sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : 1))
-        .slice(0, 12);
-      res.json({ upcoming: rows });
+      const modes = await db
+        .collection("tax_modes")
+        .find({}, { sort: { sort_order: 1 }, projection: { value: 1, label: 1 } });
+      res.setHeader("cache-control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");
+      res.json({ modes: modes.length ? modes : DEFAULT_TAX_MODES });
     }),
   );
 
@@ -318,33 +289,34 @@ export function taxRoutes(db: Db): Router {
 }
 
 export async function seedTaxRules(db: Db): Promise<void> {
-  for (const rule of DEFAULT_RULES) {
-    const existing = await db.collection<any>("tax_rules").findOne({ code: rule.code, version: 1 });
-    if (existing) continue;
-    await db.collection("tax_rules").insertOne({
-      id: randomUUID(),
-      code: rule.code,
-      name: rule.name,
-      tax_mode: rule.taxMode,
-      period: rule.period,
-      rate: rule.rate,
-      due_day: rule.dueDay,
-      due_month: rule.dueMonth,
-      legal_ref: rule.legalRef,
-      source_note: rule.sourceNote,
-      version: 1,
-      status: "approved",
-      effective_from: "2026-01-01",
-      notes: rule.notes,
-    });
-  }
+  const rules = db.collection("tax_rules");
+  await Promise.all(
+    DEFAULT_RULES.map(async (rule) => {
+      if (await rules.findOne({ code: rule.code, version: 1 })) return;
+      await rules.insertIfMissing({
+        id: randomUUID(),
+        code: rule.code,
+        name: rule.name,
+        tax_mode: rule.taxMode,
+        period: rule.period,
+        rate: rule.rate,
+        due_day: rule.dueDay,
+        due_month: rule.dueMonth,
+        legal_ref: rule.legalRef,
+        source_note: rule.sourceNote,
+        version: 1,
+        status: "approved",
+        effective_from: "2026-01-01",
+        notes: rule.notes,
+      });
+    }),
+  );
 }
 
 export async function seedTaxModes(db: Db): Promise<void> {
-  const count = await db.collection("tax_modes").countDocuments({});
-  if (count > 0) return;
-  for (let i = 0; i < DEFAULT_TAX_MODES.length; i += 1) {
-    const mode = DEFAULT_TAX_MODES[i];
-    await db.collection("tax_modes").insertOne({ value: mode.value, label: mode.label, sort_order: i });
-  }
+  await db.collection("tax_modes").bulkWrite(
+    DEFAULT_TAX_MODES.map((mode, index) => ({
+      updateOne: { filter: { value: mode.value }, update: { $setOnInsert: { ...mode, sort_order: index } }, upsert: true },
+    })),
+  );
 }

@@ -1,18 +1,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Router } from "express";
+import { Router, type Request } from "express";
+import { rateLimit } from "express-rate-limit";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { handler, parse, notFound } from "../lib/http.js";
 import { requireOrg, requireRole, audit } from "../lib/auth.js";
 import { nowIso, todayIso } from "../lib/dates.js";
-import { env, isAiConfigured, isEmbedConfigured } from "../env.js";
+import { env, isAiConfigured, isEmbedConfigured, isTrendConfigured } from "../env.js";
+import { fireWebhooks } from "../lib/util.js";
 import {
   answerQuestion,
-  collectSignals as collectInsightSignals,
+  collectSignals,
   explainRecommendation,
-  generateRecommendations as generateInsightRecommendations,
+  generateRecommendations,
   summarizeRecommendations,
+  type ChatTurn,
 } from "../modules/ai/insights.js";
 
 export const DEFAULT_SUGGESTIONS = [
@@ -22,13 +25,28 @@ export const DEFAULT_SUGGESTIONS = [
   "Hansı məhsulda stok riski var?",
 ];
 
+/** Keeps one account from exhausting the model quota (per server instance). */
+const aiLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => req.auth?.userId ?? "anonymous",
+  message: { error: "Çox sayda sorğu göndərdiniz. Bir dəqiqədən sonra yenidən yoxlayın.", code: "rate_limited" },
+});
+
 export function aiRoutes(db: Db): Router {
   const router = Router();
+  const conversations = db.collection<{ id: string; title: string; created_at: string }>("ai_conversations");
+  const messages = db.collection<{ role: "user" | "assistant"; content: string; citations: string; created_at: string }>("ai_messages");
+  const knowledge = (orgId: string) => ({ org_id: { $in: [orgId, null] } });
 
   router.get("/ai/status", handler(async (req, res) => {
-    requireOrg(req);
-    const documents = await db.collection("ai_documents").countDocuments({});
-    const chunks = await db.collection("ai_chunks").countDocuments({});
+    const { orgId } = requireOrg(req);
+    const [documents, chunks] = await Promise.all([
+      db.collection("ai_documents").countDocuments(knowledge(orgId)),
+      db.collection("ai_chunks").countDocuments(knowledge(orgId)),
+    ]);
     res.json({
       documents,
       chunks,
@@ -36,93 +54,94 @@ export function aiRoutes(db: Db): Router {
       model: isAiConfigured ? env.ai.chatModel : null,
       embedModel: env.ai.embedModel,
       embedConfigured: isEmbedConfigured,
+      trendProvider: isTrendConfigured ? "google_trends" : null,
       dataResidencyNote: "Rəqəmlər sistemdə hesablanır; xarici modelə yalnız aqreqasiya olunmuş göstəricilər göndərilir.",
     });
   }));
 
   router.get("/ai/suggestions", handler(async (_req, res) => {
-    const rows = await db.collection<any>("ai_suggestions").find({});
-    rows.sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-    res.json({ suggestions: rows.map((r: any) => r.text) });
+    const rows = await db.collection<{ text: string }>("ai_suggestions").find({}, { sort: { sort_order: 1 } });
+    res.json({ suggestions: rows.map((row) => row.text) });
   }));
 
   router.get("/ai/documents", handler(async (req, res) => {
-    const auth = requireOrg(req);
-    const rows = await db.collection<any>("ai_documents").find({ org_id: auth.orgId });
-    res.json({ documents: rows.map((r: any) => ({ id: r.id, title: r.title, source: r.source, category: r.category, chunks: 0 })) });
+    const { orgId } = requireOrg(req);
+    const [documents, counts] = await Promise.all([
+      db.collection<{ id: string }>("ai_documents").find(
+        knowledge(orgId),
+        { sort: { title: 1 }, projection: { id: 1, title: 1, source: 1, category: 1 } },
+      ),
+      db.collection("ai_chunks").aggregate<{ _id: string; count: number }>([
+        { $match: knowledge(orgId) },
+        { $group: { _id: "$document_id", count: { $sum: 1 } } },
+      ]),
+    ]);
+    const chunks = new Map(counts.map((row) => [row._id, row.count]));
+    res.json({ documents: documents.map((row) => ({ ...row, chunks: chunks.get(row.id) ?? 0 })) });
   }));
 
   router.get("/ai/conversations", handler(async (req, res) => {
     const auth = requireOrg(req);
-    const rows = (await db.collection<any>("ai_conversations").find({ org_id: auth.orgId })).sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : -1));
-    res.json({ conversations: rows });
+    res.json({ conversations: await conversations.find({ org_id: auth.orgId, user_id: auth.userId }, { sort: { created_at: -1 }, limit: 30 }) });
   }));
 
-  router.post("/ai/conversations", handler(async (req, res) => {
+  /** Conversations are private to the person who started them. */
+  async function ownConversation(req: Request, id: string) {
     const auth = requireOrg(req);
-    const id = randomUUID();
-    await db.collection("ai_conversations").insertOne({ id, org_id: auth.orgId, user_id: auth.userId, title: "Yeni söhbət", created_at: nowIso() });
-    res.status(201).json({ id });
-  }));
+    const row = await conversations.findOne({ id, org_id: auth.orgId, user_id: auth.userId });
+    if (!row) throw notFound("Söhbət tapılmadı");
+    return row;
+  }
 
   router.get("/ai/conversations/:id/messages", handler(async (req, res) => {
-    const auth = requireOrg(req);
-    const conv = await db.collection<any>("ai_conversations").findOne({ id: req.params.id, org_id: auth.orgId });
-    if (!conv) throw notFound("Söhbət tapılmadı");
-    const messages = (await db.collection<any>("ai_messages").find({ conversation_id: req.params.id })).sort((a: any, b: any) => (a.created_at < b.created_at ? -1 : 1));
-    res.json({ messages });
+    const { id } = await ownConversation(req, String(req.params.id));
+    const rows = await messages.find({ conversation_id: id }, { sort: { created_at: 1 } });
+    res.json({ messages: rows.map((row) => ({ role: row.role, content: row.content, citations: JSON.parse(row.citations || "[]") })) });
   }));
 
-  router.post("/ai/conversations/:id/messages", handler(async (req, res) => {
-    const auth = requireOrg(req);
-    const body = parse(z.object({ content: z.string().min(1) }), req.body);
-    const conv = await db.collection<any>("ai_conversations").findOne({ id: req.params.id, org_id: auth.orgId });
-    if (!conv) throw notFound("Söhbət tapılmadı");
-    const userMsgId = randomUUID();
-    await db.collection("ai_messages").insertOne({ id: userMsgId, conversation_id: req.params.id, role: "user", content: body.content, citations: "[]", created_at: nowIso() });
-    const answer = await answerQuestion(db, auth.orgId, body.content);
-    const assistantMsgId = randomUUID();
-    await db.collection("ai_messages").insertOne({ id: assistantMsgId, conversation_id: req.params.id, role: "assistant", content: answer.answer, citations: JSON.stringify(answer.citations), created_at: nowIso() });
-    res.json({ userMessageId: userMsgId, assistantMessageId: assistantMsgId, content: answer.answer });
+  router.delete("/ai/conversations/:id", handler(async (req, res) => {
+    const { id } = await ownConversation(req, String(req.params.id));
+    await Promise.all([messages.deleteMany({ conversation_id: id }), conversations.deleteOne({ id })]);
+    res.json({ ok: true });
   }));
 
-  router.post("/ai/chat", handler(async (req, res) => {
+  router.post("/ai/chat", aiLimiter, handler(async (req, res) => {
     const auth = requireOrg(req);
     const body = parse(z.object({
-      question: z.string().min(1),
-      conversationId: z.string().nullable().optional(),
+      question: z.string().trim().min(1).max(2000),
+      conversationId: z.string().max(80).nullable().optional(),
     }), req.body);
-    let conversationId = body.conversationId ?? null;
-    if (!conversationId) {
+    const askedAt = nowIso();
+    let conversationId = body.conversationId ?? "";
+    let history: ChatTurn[] = [];
+    if (conversationId) {
+      await ownConversation(req, conversationId);
+      const recent = await messages.find({ conversation_id: conversationId }, { sort: { created_at: -1 }, limit: 6 });
+      history = recent.reverse().map(({ role, content }) => ({ role, content: content.slice(0, 1500) }));
+    } else {
       conversationId = randomUUID();
       await db.collection("ai_conversations").insertOne({
-        id: conversationId, org_id: auth.orgId, user_id: auth.userId,
-        title: body.question.slice(0, 80), created_at: nowIso(),
+        id: conversationId, org_id: auth.orgId, user_id: auth.userId, title: body.question.slice(0, 80), created_at: askedAt,
       });
     }
-    await db.collection("ai_messages").insertOne({
-      id: randomUUID(), conversation_id: conversationId, role: "user",
-      content: body.question, citations: "[]", created_at: nowIso(),
-    });
-    const answer = await answerQuestion(db, auth.orgId, body.question);
-    await db.collection("ai_messages").insertOne({
-      id: randomUUID(), conversation_id: conversationId, role: "assistant",
-      content: answer.answer, citations: JSON.stringify(answer.citations), created_at: nowIso(),
-    });
-    res.json({ conversationId, answer: answer.answer, citations: answer.citations });
+    const { answer, citations } = await answerQuestion(db, auth.orgId, body.question, history);
+    await db.collection("ai_messages").insertMany([
+      { id: randomUUID(), conversation_id: conversationId, role: "user", content: body.question, citations: "[]", created_at: askedAt },
+      { id: randomUUID(), conversation_id: conversationId, role: "assistant", content: answer, citations: JSON.stringify(citations), created_at: nowIso() },
+    ]);
+    res.json({ conversationId, answer, citations });
   }));
 
   // ---------------- Trend signals ----------------
   router.get("/trends/signals", handler(async (req, res) => {
     const auth = requireOrg(req);
-    const rows = await db.collection<any>("trend_signals").find({ org_id: auth.orgId });
-    rows.sort((a: any, b: any) => (String(a.captured_at) < String(b.captured_at) ? 1 : -1));
-    res.json({ signals: rows, provider: "internal_sales" });
+    const signals = await db.collection("trend_signals").find({ org_id: auth.orgId }, { sort: { captured_at: -1, score: -1 }, limit: 200 });
+    res.json({ signals, provider: isTrendConfigured ? "Google Trends (AZ)" : "daxili satış" });
   }));
 
   router.post("/trends/refresh", handler(async (req, res) => {
     const auth = requireRole(req, "accountant");
-    const signals = await collectInsightSignals(db, auth.orgId);
+    const signals = await collectSignals(db, auth.orgId);
     await audit(db, req, "trends.refresh", "trend_signal", null, { collected: signals.length });
     res.json({ collected: signals.length, signals });
   }));
@@ -131,36 +150,34 @@ export function aiRoutes(db: Db): Router {
     const auth = requireRole(req, "accountant");
     const body = parse(z.object({
       signals: z.array(z.object({
-        keyword: z.string().min(1),
-        category: z.string().default(""),
+        keyword: z.string().trim().min(1).max(120),
+        category: z.string().trim().max(120).default(""),
         direction: z.enum(["up", "down", "flat"]).default("flat"),
         score: z.number().min(0).max(100).default(50),
-      })).min(1),
+      })).min(1).max(100),
     }), req.body);
-    for (const signal of body.signals) {
-      await db.collection("trend_signals").insertOne({
-        id: randomUUID(), org_id: auth.orgId, category: signal.category, keyword: signal.keyword,
-        source: "manual", direction: signal.direction, score: signal.score,
-        captured_at: todayIso(), meta: "{}", created_at: nowIso(),
-      });
-    }
+    await db.collection("trend_signals").insertMany(body.signals.map((signal) => ({
+      id: randomUUID(), org_id: auth.orgId, ...signal, source: "manual", captured_at: todayIso(), meta: "{}", created_at: nowIso(),
+    })));
     res.status(201).json({ imported: body.signals.length });
   }));
 
   // ---------------- Recommendations ----------------
   const listRecommendations = handler(async (req, res) => {
     const auth = requireOrg(req);
-    const rows = (await db.collection<any>("recommendations").find({ org_id: auth.orgId }))
-      .sort((a: any, b: any) => (b.score ?? 0) - (a.score ?? 0));
-    res.json({ recommendations: rows });
+    const recommendations = await db.collection("recommendations").find({ org_id: auth.orgId }, { sort: { score: -1 }, limit: 300 });
+    res.json({ recommendations });
   });
   router.get("/recommendations", listRecommendations);
   router.get("/ai/recommendations", listRecommendations);
 
-  router.post("/recommendations/generate", handler(async (req, res) => {
+  router.post("/recommendations/generate", aiLimiter, handler(async (req, res) => {
     const auth = requireRole(req, "accountant");
-    const generated = await generateInsightRecommendations(db, auth.orgId);
-    const summary = await summarizeRecommendations(generated);
+    const generated = await generateRecommendations(db, auth.orgId);
+    const [summary] = await Promise.all([
+      summarizeRecommendations(generated),
+      fireWebhooks(db, auth.orgId, "recommendation.generated", { count: generated.length }),
+    ]);
     await audit(db, req, "recommendations.generate", "recommendation", null, { count: generated.length });
     res.json({ generated: generated.length, recommendations: generated, summary, aiConfigured: isAiConfigured });
   }));
@@ -168,15 +185,16 @@ export function aiRoutes(db: Db): Router {
   const patchRecommendation = handler(async (req, res) => {
     const auth = requireRole(req, "accountant");
     const body = parse(z.object({ status: z.enum(["new", "accepted", "dismissed"]) }), req.body);
-    const row = await db.collection<any>("recommendations").findOne({ id: req.params.id, org_id: auth.orgId });
-    if (!row) throw notFound("Tövsiyə tapılmadı");
-    await db.collection("recommendations").updateOne({ id: row.id }, { $set: { status: body.status } });
+    const updated = await db
+      .collection("recommendations")
+      .updateOne({ id: req.params.id, org_id: auth.orgId }, { $set: { status: body.status, decided_at: nowIso() } });
+    if (!updated) throw notFound("Tövsiyə tapılmadı");
     res.json({ ok: true });
   });
   router.patch("/recommendations/:id", patchRecommendation);
   router.patch("/ai/recommendations/:id", patchRecommendation);
 
-  router.post("/recommendations/:id/explain", handler(async (req, res) => {
+  router.post("/recommendations/:id/explain", aiLimiter, handler(async (req, res) => {
     const auth = requireOrg(req);
     const row = await db.collection<any>("recommendations").findOne({ id: req.params.id, org_id: auth.orgId });
     if (!row) throw notFound("Tövsiyə tapılmadı");
@@ -187,18 +205,14 @@ export function aiRoutes(db: Db): Router {
   return router;
 }
 
-export async function collectSignals(db: Db, orgId: string): Promise<any[]> {
-  return collectInsightSignals(db, orgId);
-}
-
-export async function generateRecommendations(db: Db, orgId: string): Promise<any[]> {
-  return generateInsightRecommendations(db, orgId);
-}
-
 export async function seedAiSuggestions(db: Db): Promise<void> {
-  const count = await db.collection("ai_suggestions").countDocuments({});
-  if (count > 0) return;
-  for (let i = 0; i < DEFAULT_SUGGESTIONS.length; i += 1) {
-    await db.collection("ai_suggestions").insertOne({ id: randomUUID(), text: DEFAULT_SUGGESTIONS[i], sort_order: i, created_at: nowIso() });
-  }
+  await db.collection("ai_suggestions").bulkWrite(
+    DEFAULT_SUGGESTIONS.map((text, index) => ({
+      updateOne: {
+        filter: { text },
+        update: { $setOnInsert: { id: randomUUID(), text, sort_order: index, created_at: nowIso() } },
+        upsert: true,
+      },
+    })),
+  );
 }

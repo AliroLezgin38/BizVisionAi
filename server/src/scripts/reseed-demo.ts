@@ -10,15 +10,9 @@
  * profile, subscription and audit log are preserved.
  */
 import { getDb } from "../db/client.js";
-import { migrate } from "../db/migrate.js";
-import { seedKnowledge } from "../db/seed.js";
-import { seedReference } from "../db/reference.js";
+import { seedPlatform } from "../bootstrap.js";
 import { clearDemoContent, ensureDemoTeam, seedOrgContent } from "../db/demo-data.js";
-import { seedTaxRules, seedTaxModes } from "../routes/tax.js";
-import { seedContractTemplates } from "../routes/documents.js";
-import { seedPlans } from "../routes/commerce.js";
-import { seedAiSuggestions } from "../routes/ai.js";
-import { collectSignals, generateRecommendations } from "../routes/ai.js";
+import { collectSignals, generateRecommendations } from "../modules/ai/insights.js";
 import { getProfile, refreshObligations } from "../lib/store.js";
 import { addMonths, todayIso } from "../lib/dates.js";
 import { closeMongo } from "../lib/mongo.js";
@@ -40,14 +34,7 @@ const TABLES = [
 
 async function main() {
   const db = await getDb();
-  await migrate(db);
-  await seedReference(db);
-  await seedTaxRules(db);
-  await seedTaxModes(db);
-  await seedContractTemplates(db);
-  await seedPlans(db);
-  await seedAiSuggestions(db);
-  await seedKnowledge(db);
+  await seedPlatform(db);
 
   const user = await db.collection<any>("users").findOne({ email: "demo@bizvision.az" });
   const membership = user ? await db.collection<any>("memberships").findOne({ user_id: user.id }) : null;
@@ -65,10 +52,7 @@ async function main() {
   // Pre-compute tax obligations for the current and previous two months.
   const profile = await getProfile(db, scope.org_id);
   if (profile) {
-    for (const offset of [0, 1, 2]) {
-      const month = addMonths(todayIso(), -offset).slice(0, 7);
-      await refreshObligations(db, scope.org_id, profile, `${month}-01`);
-    }
+    await refreshObligations(db, scope.org_id, profile, [0, 1, 2].map((offset) => addMonths(todayIso(), -offset).slice(0, 7)));
   }
 
   await ensureDemoTeam(db, scope.org_id);

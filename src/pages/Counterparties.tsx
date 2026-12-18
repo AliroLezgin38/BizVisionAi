@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { useApi } from "../lib/useApi";
 import { ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, TextArea } from "../components/ui/State";
+import { ImportPanel } from "../components/ImportPanel";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { formatDate } from "../lib/format";
 import { refOptions, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -25,7 +28,16 @@ interface VerifyResult {
   manualUrl: string;
 }
 
+const VERIFICATION: Record<string, string> = {
+  unverified: "yoxlanılmayıb",
+  format_only: "yalnız format",
+  manual: "əl ilə",
+  invalid_voen: "VÖEN səhvdir",
+};
+
 export default function Counterparties() {
+  const { canEdit } = useAuth();
+  const [showImport, setShowImport] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +45,7 @@ export default function Counterparties() {
   const reference = useReference();
   const counterpartyStatuses = refOptions(reference.data?.groups, "counterparty_statuses");
 
-  const list = useAsync(() => api.get<{ counterparties: Counterparty[]; total: number }>("/counterparties?limit=100"), []);
+  const list = useApi<{ counterparties: Counterparty[]; total: number }>("/counterparties?limit=100");
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -75,9 +87,16 @@ export default function Counterparties() {
         title="Kontragentlər"
         subtitle="VÖEN formatı yoxlanılır; rəsmi status e-taxes portalında əl ilə təsdiqlənir."
         actions={
-          <Button className="h-12" onClick={() => setShowForm(true)}>
-            Kontragent əlavə et
-          </Button>
+          canEdit && (
+            <>
+              <Button variant="secondary" className="h-12" onClick={() => setShowImport(true)}>
+                Fayldan yüklə
+              </Button>
+              <Button className="h-12" onClick={() => setShowForm(true)}>
+                Kontragent əlavə et
+              </Button>
+            </>
+          )
         }
       />
 
@@ -109,6 +128,7 @@ export default function Counterparties() {
                   <td>
                     <select
                       value={row.status}
+                      disabled={!canEdit}
                       onChange={(event) => void setStatus(row, event.target.value)}
                       className="rounded-lg border border-line px-2 py-1 text-xs"
                     >
@@ -121,7 +141,7 @@ export default function Counterparties() {
                     </select>
                   </td>
                   <td className="whitespace-nowrap text-muted">{row.last_checked_at ? formatDate(row.last_checked_at.slice(0, 10)) : "—"}</td>
-                  <td className="text-xs text-muted">{row.verification_status}</td>
+                  <td className="text-xs text-muted">{VERIFICATION[row.verification_status] ?? row.verification_status}</td>
                   <td>
                     <div className="flex items-center gap-2">
                       <button onClick={() => void check(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-brand" aria-label="Yoxla">
@@ -146,10 +166,15 @@ export default function Counterparties() {
         <ul className="mt-3 space-y-2 text-sm text-muted">
           <li>• VÖEN 10 rəqəm formatında yoxlanılır (Vergi Məcəlləsi, vergi ödəyicisinin uçot nömrəsi).</li>
           <li>• Rəsmi status üçün açıq maşın API-si yoxdur; e-taxes «Vergi ödəyicisi haqqında məlumat» xidmətindən istifadə olunur.</li>
-          <li>• Avtomatik yoxlama yalnız hüquqi baxışdan sonra `VOEN_AUTOCHECK=true` ilə aktivləşdirilir.</li>
           <li>• Nəticə sistemdə saxlanılır və audit jurnalına yazılır.</li>
         </ul>
       </Card>
+
+      {showImport && (
+        <Modal title="Kontragentləri fayldan yüklə" onClose={() => setShowImport(false)} wide>
+          <ImportPanel kind="counterparties" onDone={list.reload} />
+        </Modal>
+      )}
 
       {showForm && (
         <Modal title="Yeni kontragent" onClose={() => setShowForm(false)}>

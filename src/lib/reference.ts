@@ -1,5 +1,4 @@
-import { api } from "./api";
-import { useAsync } from "./format";
+import { useApi } from "./useApi";
 
 export interface RefOption {
   value: string;
@@ -25,7 +24,7 @@ type ReferenceGroups = Record<string, unknown[]>;
 
 /** Loads the reference catalogs (statuses, roles, kinds …) stored in MongoDB. */
 export function useReference() {
-  return useAsync(() => api.get<{ groups: ReferenceGroups }>("/reference"), []);
+  return useApi<{ groups: ReferenceGroups; demo: boolean; passwordReset: boolean }>("/reference", { fresh: false });
 }
 
 export function refList<T>(groups: ReferenceGroups | null | undefined, key: string): T[] {

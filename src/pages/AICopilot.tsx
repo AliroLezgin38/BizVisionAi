@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, Sparkles } from "lucide-react";
+import { useApi } from "../lib/useApi";
+import { MessageSquarePlus, Send, Sparkles, Trash2 } from "lucide-react";
 import { AICard, Badge, Button, Card, PageHeader } from "../components/ui";
 import { ErrorNote, Loading, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
-import { useAsync } from "../lib/format";
+import { formatDate } from "../lib/format";
 
 interface Citation {
   title: string;
   source: string;
-  snippet: string;
 }
 
 interface Message {
@@ -34,12 +34,13 @@ export default function AICopilot() {
   const [conversationId, setConversationId] = useState<string | undefined>();
   const endRef = useRef<HTMLDivElement>(null);
 
-  const status = useAsync(() => api.get<AiStatus>("/ai/status"), []);
-  const documents = useAsync(() => api.get<{ documents: { id: string; title: string; source: string; category: string; chunks: number }[] }>("/ai/documents"), []);
-  const suggestions = useAsync(() => api.get<{ suggestions: string[] }>("/ai/suggestions"), []);
+  const history = useApi<{ conversations: { id: string; title: string; created_at: string }[] }>("/ai/conversations");
+  const status = useApi<AiStatus>("/ai/status");
+  const documents = useApi<{ documents: { id: string; title: string; source: string; category: string; chunks: number }[] }>("/ai/documents");
+  const suggestions = useApi<{ suggestions: string[] }>("/ai/suggestions");
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages, busy]);
 
   async function send(question: string) {
@@ -54,6 +55,7 @@ export default function AICopilot() {
         question: text,
         conversationId,
       });
+      if (!conversationId) history.reload();
       setConversationId(result.conversationId);
       setMessages((prev) => [...prev, { role: "assistant", content: result.answer, citations: result.citations }]);
     } catch (err) {
@@ -61,6 +63,26 @@ export default function AICopilot() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function startNew() {
+    setConversationId(undefined);
+    setMessages([]);
+    setError(null);
+  }
+
+  async function openConversation(id: string) {
+    if (busy) return;
+    const result = await api.get<{ messages: Message[] }>(`/ai/conversations/${id}/messages`);
+    setConversationId(id);
+    setMessages(result.messages);
+    setError(null);
+  }
+
+  async function removeConversation(id: string) {
+    await api.del(`/ai/conversations/${id}`);
+    if (id === conversationId) startNew();
+    history.reload();
   }
 
   return (
@@ -162,6 +184,32 @@ export default function AICopilot() {
         </Card>
 
         <div className="space-y-6">
+          <Card>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold">Söhbətlər</h2>
+              <Button variant="secondary" className="h-9 px-3 text-xs" onClick={startNew} disabled={busy}>
+                <MessageSquarePlus size={14} /> Yeni
+              </Button>
+            </div>
+            {history.data?.conversations.length ? (
+              <ul className="mt-3 max-h-64 space-y-1 overflow-y-auto">
+                {history.data.conversations.map((item) => (
+                  <li key={item.id} className={`flex items-center gap-2 rounded-lg px-2 ${item.id === conversationId ? "bg-brand-50" : "hover:bg-surface"}`}>
+                    <button onClick={() => void openConversation(item.id)} className="min-w-0 flex-1 py-2 text-left">
+                      <span className="block truncate text-sm">{item.title}</span>
+                      <span className="text-xs text-muted">{formatDate(item.created_at)}</span>
+                    </button>
+                    <button onClick={() => void removeConversation(item.id)} className="text-muted hover:text-red-600" aria-label="Söhbəti sil">
+                      <Trash2 size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-muted">Hələ söhbət yoxdur.</p>
+            )}
+          </Card>
+
           {status.data && (
             <AICard>
               <div className="flex items-center gap-2">
@@ -171,7 +219,7 @@ export default function AICopilot() {
               <p className="mt-3 text-sm text-muted">
                 {status.data.configured
                   ? "Xarici model qoşulub; cavablar RAG konteksti və hesablanmış rəqəmlərlə məhdudlaşdırılır."
-                  : "AI açarı qoşulmayıb. Sistem hesablanmış rəqəmləri struktur cavab kimi göstərir. AI_API_KEY əlavə etdikdə model aktivləşir."}
+                  : "Xarici AI modeli qoşulmayıb. Köməkçi suallarınıza sistemdə hesablanmış rəqəmlərlə cavab verir."}
               </p>
               <p className="mt-2 text-xs text-muted">{status.data.dataResidencyNote}</p>
               <div className="mt-3 text-xs text-muted">
@@ -197,7 +245,7 @@ export default function AICopilot() {
               </ul>
             )}
             <div className="mt-4">
-              <Notice>Vergi qaydaları və AZ qanun mətnləri RAG indeksindədir; cavablar mənbə ilə verilir.</Notice>
+              <Notice>Vergi qaydaları və AZ qanun mətnləri RAG indeksindədir; cavablar mənbə ilə verilir və məsləhət xarakteri daşıyır.</Notice>
             </div>
           </Card>
         </div>

@@ -1,10 +1,14 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Package, Search } from "lucide-react";
+import { ArrowUpRight, Package, Pencil, Search } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { ImportPanel } from "../components/ImportPanel";
+import { ProductForm } from "../components/ProductForm";
 import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Modal, Notice, Select } from "../components/ui/State";
-import { api } from "../lib/api";
-import { azn, formatDate, formatMonth, useAsync } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { azn, formatDate, formatMonth } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -21,6 +25,7 @@ interface InventoryRow {
   minStock: number;
   stockValue: number;
   stockStatus: "out" | "low" | "ok";
+  stockTracked: boolean;
   soldQty: number;
   revenue: number;
   profit: number;
@@ -100,7 +105,7 @@ interface ProductStats {
 }
 
 function ProductDetails({ productId, onClose }: { productId: string; onClose: () => void }) {
-  const stats = useAsync(() => api.get<ProductStats>(`/products/${productId}/stats?months=12`), [productId]);
+  const stats = useApi<ProductStats>(`/products/${productId}/stats?months=12`);
   const reference = useReference();
   const stockStatuses = refOptions(reference.data?.groups, "stock_statuses");
   const stockLabel = refLabels(stockStatuses);
@@ -265,8 +270,14 @@ function ProductDetails({ productId, onClose }: { productId: string; onClose: ()
 }
 
 export default function Inventory() {
-  const inventory = useAsync(() => api.get<InventoryData>("/inventory"), []);
-  const [search, setSearch] = useState("");
+  const inventory = useApi<InventoryData>("/inventory");
+  const { canEdit } = useAuth();
+  // In the URL, so a search result can link straight to a product.
+  const [params, setParams] = useSearchParams();
+  const search = params.get("q") ?? "";
+  const importing = params.get("import") === "1";
+  const setSearch = (value: string) => setParams(value ? { q: value } : {}, { replace: true });
+  const [editing, setEditing] = useState<InventoryRow | "new" | null>(null);
   const [status, setStatus] = useState("all");
   const [sort, setSort] = useState("revenue30");
   const [selected, setSelected] = useState<string | null>(null);
@@ -309,9 +320,16 @@ export default function Inventory() {
         title="Anbar və məhsul satışları"
         subtitle="Stok qalığı, maya və satış qiyməti, məhsul üzrə satış statistikası — hamısı bazadakı məhsul və satış qeydlərindən hesablanır."
         actions={
-          <Button variant="secondary" className="h-12" onClick={() => inventory.reload()} disabled={inventory.loading}>
-            Yenilə
-          </Button>
+          canEdit && (
+            <>
+              <Button variant="secondary" className="h-12" onClick={() => setParams({ import: "1" })}>
+                Fayldan yüklə
+              </Button>
+              <Button className="h-12" onClick={() => setEditing("new")}>
+                Məhsul əlavə et
+              </Button>
+            </>
+          )
         }
       />
 
@@ -397,46 +415,63 @@ export default function Inventory() {
                       </td>
                       <td className="whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <span className="font-medium">
-                            {row.stockQty} {row.unit}
-                          </span>
-                          <Badge tone={(stockTone[row.stockStatus] as Tone) ?? "gray"}>
-                            {stockLabel[row.stockStatus] ?? row.stockStatus}
-                          </Badge>
+                          {row.stockTracked ? (
+                            <>
+                              <span className="font-medium">
+                                {row.stockQty} {row.unit}
+                              </span>
+                              <Badge tone={(stockTone[row.stockStatus] as Tone) ?? "gray"}>
+                                {stockLabel[row.stockStatus] ?? row.stockStatus}
+                              </Badge>
+                            </>
+                          ) : (
+                            <Badge tone="amber">Stok yazılmayıb</Badge>
+                          )}
                         </div>
-                        <div className="text-xs text-muted">min. {row.minStock}</div>
+                        {row.stockTracked && <div className="text-xs text-muted">min. {row.minStock}</div>}
                       </td>
                       <td className="whitespace-nowrap">
                         <div>{azn(row.salePrice)}</div>
-                        <div className="text-xs text-muted">maya {azn(row.costPrice)}</div>
+                        <div className={`text-xs ${row.costPrice ? "text-muted" : "text-amber-700"}`}>{row.costPrice ? `maya ${azn(row.costPrice)}` : "maya yazılmayıb"}</div>
                       </td>
                       <td className="whitespace-nowrap">
-                        <div>{row.soldQty30} ədəd</div>
+                        <div>{row.soldQty30} {row.unit}</div>
                         <div className="text-xs text-muted">{azn(row.revenue30)}</div>
                       </td>
                       <td className="whitespace-nowrap">
-                        <div>{row.soldQty} ədəd</div>
+                        <div>{row.soldQty} {row.unit}</div>
                         <div className="text-xs text-muted">{azn(row.revenue)}</div>
                       </td>
-                      <td className="whitespace-nowrap">{row.margin}%</td>
+                      <td className="whitespace-nowrap">{row.costPrice ? `${row.margin}%` : "—"}</td>
                       <td className="whitespace-nowrap text-muted">
                         {row.lastSaleAt ? formatDate(row.lastSaleAt) : "—"}
                       </td>
                       <td>
+                        <div className="flex gap-2">
+                        {canEdit && (
+                          <button onClick={() => setEditing(row)} className="rounded-lg border border-line p-1.5 text-muted hover:text-brand" aria-label={`${row.name} — redaktə et`}>
+                            <Pencil size={14} />
+                          </button>
+                        )}
                         <button
                           onClick={() => setSelected(row.id)}
                           className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface"
                         >
                           <ArrowUpRight size={14} /> Detallı
                         </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </Table>
               ) : (
                 <Empty
-                  title="Məhsul tapılmadı"
-                  text="Axtarış və ya stok filtri heç bir məhsula uyğun gəlmir."
+                  title={inventory.data.products.length ? "Məhsul tapılmadı" : "Kataloq boşdur"}
+                  text={
+                    inventory.data.products.length
+                      ? "Axtarış və ya stok filtri heç bir məhsula uyğun gəlmir."
+                      : "Məhsulları Excel faylından yükləyin və ya bir-bir əlavə edin."
+                  }
                 />
               )}
             </div>
@@ -451,10 +486,14 @@ export default function Inventory() {
             </span>
           </Notice>
         </>
-      ) : (
-        <Empty title="Məlumat yoxdur" />
-      )}
+      ) : null}
 
+      {importing && (
+        <Modal title="Məhsul kataloqunu yüklə" onClose={() => setParams({})} wide>
+          <ImportPanel kind="products" onDone={inventory.reload} />
+        </Modal>
+      )}
+      {editing && <ProductForm product={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={inventory.reload} />}
       {selected && <ProductDetails productId={selected} onClose={() => setSelected(null)} />}
     </>
   );

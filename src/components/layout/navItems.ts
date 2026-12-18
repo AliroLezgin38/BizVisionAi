@@ -24,6 +24,8 @@ export type NavItem = {
   title: string;
   icon: typeof LayoutGrid;
   group: string;
+  /** Visible only to the platform team. */
+  adminOnly?: boolean;
 };
 
 export const navItems: NavItem[] = [
@@ -56,7 +58,7 @@ export const navItems: NavItem[] = [
   { to: "/team", label: "Komanda", title: "Komanda", icon: Users, group: "İdarəetmə" },
   { to: "/integrations", label: "İnteqrasiyalar", title: "İnteqrasiyalar", icon: Plug, group: "İdarəetmə" },
   { to: "/billing", label: "Abunəlik", title: "Abunəlik və ödənişlər", icon: CreditCard, group: "İdarəetmə" },
-  { to: "/admin", label: "Admin", title: "Platforma idarəetməsi", icon: Shield, group: "İdarəetmə" },
+  { to: "/admin", label: "Admin", title: "Platforma idarəetməsi", icon: Shield, group: "İdarəetmə", adminOnly: true },
   { to: "/notifications", label: "Bildirişlər", title: "Bildirişlər", icon: Bell, group: "İdarəetmə" },
   { to: "/settings", label: "Tənzimləmələr", title: "Tənzimləmələr", icon: Settings, group: "İdarəetmə" },
 ];

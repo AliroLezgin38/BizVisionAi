@@ -4,7 +4,9 @@ import { Badge, Button, Card, PageHeader, StatCard, Table } from "../components/
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
-import { azn, currentMonth, formatDate, formatMonth, useAsync } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { azn, currentMonth, formatDate, formatMonth } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -37,12 +39,13 @@ interface Reserve {
 }
 
 export default function TaxCalendar() {
+  const { canEdit } = useAuth();
   const [month, setMonth] = useState(currentMonth());
   const [error, setError] = useState<string | null>(null);
 
-  const calendar = useAsync(() => api.get<CalendarData>(`/tax/calendar?month=${month}`), [month]);
-  const reserve = useAsync(() => api.get<{ reserve: Reserve }>("/tax/reserve"), []);
-  const taxModes = useAsync(() => api.get<{ modes: { value: string; label: string }[] }>("/tax/modes"), []);
+  const calendar = useApi<CalendarData>(`/tax/calendar?month=${month}`);
+  const reserve = useApi<{ reserve: Reserve }>("/tax/reserve");
+  const taxModes = useApi<{ modes: { value: string; label: string }[] }>("/tax/modes");
   const taxModeLabel = Object.fromEntries((taxModes.data?.modes ?? []).map((m) => [m.value, m.label]));
   const reference = useReference();
   const obligationStatuses = refOptions(reference.data?.groups, "obligation_statuses");
@@ -73,7 +76,7 @@ export default function TaxCalendar() {
             <input
               type="month"
               value={month}
-              onChange={(event) => setMonth(event.target.value)}
+              onChange={(event) => event.target.value && setMonth(event.target.value)}
               className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
             />
             <Button variant="secondary" className="h-12 flex items-center gap-2" onClick={() => calendar.reload()}>
@@ -83,7 +86,7 @@ export default function TaxCalendar() {
         }
       />
 
-      {error && <ErrorNote message={error} />}
+      {(error ?? calendar.error) && <ErrorNote message={error ?? calendar.error ?? ""} />}
       <ReferenceNotice error={reference.error} />
 
       {calendar.loading ? (
@@ -91,7 +94,7 @@ export default function TaxCalendar() {
       ) : data ? (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label={`${formatMonth(data.month)} — ödəniləcək`} value={azn(data.summary.monthTotal)} note="cari ay statusu" />
+            <StatCard label={`${formatMonth(data.month)} — ödəniləcək`} value={azn(data.summary.monthTotal)} note="bu ay son tarixi olanlar" />
             <StatCard label="Ödənilib" value={azn(data.summary.paidTotal)} note={`${data.summary.paidCount} ödəniş`} />
             <StatCard label="Gecikmiş" value={String(data.summary.overdue)} note="son tarixi keçmiş" tone="text-amber-700" />
             <StatCard label="Vergi rejimi" value={taxModeLabel[data.taxMode] ?? data.taxMode} note="cari profil" />
@@ -116,8 +119,9 @@ export default function TaxCalendar() {
                       </td>
                       <td>
                         <button
+                          disabled={!canEdit}
                           onClick={() => void toggle(row)}
-                          className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface"
+                          className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface disabled:opacity-50"
                         >
                           <CheckCircle2 size={14} />
                           {row.status === "paid" ? "Geri al" : "Ödədim"}
@@ -183,9 +187,7 @@ export default function TaxCalendar() {
             </Card>
           </div>
         </>
-      ) : (
-        <Empty title="Məlumat yoxdur" />
-      )}
+      ) : null}
     </>
   );
 }

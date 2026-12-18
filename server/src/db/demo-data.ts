@@ -131,7 +131,8 @@ const SALES_COLUMNS = [
 
 /** Removes everything the demo generator owns for one organization. */
 export async function clearDemoContent(db: Db, orgId: string): Promise<void> {
-  await db.collection("invoice_lines").deleteMany({}); // best-effort
+  const invoices = await db.collection<{ id: string }>("invoices").find({ org_id: orgId }, { projection: { id: 1 } });
+  await db.collection("invoice_lines").deleteMany({ invoice_id: { $in: invoices.map((row) => row.id) } });
   await db.collection("invoices").deleteMany({ org_id: orgId });
   await db.collection("sales").deleteMany({ org_id: orgId });
   await db.collection("expenses").deleteMany({ org_id: orgId });

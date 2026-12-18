@@ -4,21 +4,30 @@ export function roundHalfUp(value: number): number {
   return Math.round(value + Number.EPSILON);
 }
 
+/**
+ * Parses a number typed by a person or exported by a spreadsheet:
+ * "1 250,50", "1.250,50", "1,250.50", "₼ 12", 12.5. Returns null when unreadable.
+ */
+export function parseNumber(input: unknown): number | null {
+  if (typeof input === "number") return Number.isFinite(input) ? input : null;
+  let text = String(input ?? "").replace(/[\s\u00a0]|₼|azn|%/gi, "");
+  if (!text) return null;
+  const comma = text.lastIndexOf(",");
+  const dot = text.lastIndexOf(".");
+  if (comma >= 0 && dot >= 0) {
+    // The separator that comes last is the decimal one.
+    text = comma > dot ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "");
+  } else if (comma >= 0) {
+    // "1,250" / "1,250,000" are thousands; "12,5" is a decimal.
+    text = /^-?\d{1,3}(,\d{3})+$/.test(text) ? text.replace(/,/g, "") : text.replace(",", ".");
+  }
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** Parse user input ("1 250,50", "1250.5", 1250.5) into qəpik. */
 export function toQepik(input: string | number | null | undefined): number {
-  if (input === null || input === undefined || input === "") return 0;
-  if (typeof input === "number") {
-    if (!Number.isFinite(input)) return 0;
-    return roundHalfUp(input * 100);
-  }
-  const cleaned = input
-    .replace(/\s/g, "")
-    .replace(/₼/g, "")
-    .replace(/(\d),(\d{1,2})$/, "$1.$2")
-    .replace(/,/g, "");
-  const n = Number(cleaned);
-  if (!Number.isFinite(n)) return 0;
-  return roundHalfUp(n * 100);
+  return roundHalfUp((parseNumber(input) ?? 0) * 100);
 }
 
 export function fromQepik(qepik: number): number {
@@ -52,11 +61,6 @@ export function splitVat(grossQepik: number, rate: number): { net: number; vat: 
   if (rate <= 0) return { net: roundHalfUp(grossQepik), vat: 0 };
   const net = roundHalfUp((grossQepik * 100) / (100 + rate));
   return { net, vat: grossQepik - net };
-}
-
-export function num(value: unknown, fallback = 0): number {
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? n : fallback;
 }
 
 export function pct(part: number, total: number): number {

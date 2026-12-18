@@ -4,7 +4,9 @@ import { Badge, Button, Card, PageHeader } from "../components/ui";
 import type { Tone } from "../components/ui";
 import { Empty, ErrorNote, Loading } from "../components/ui/State";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { formatDate } from "../lib/format";
+import { useAuth } from "../lib/auth";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, refTones, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -18,8 +20,9 @@ interface Notification {
 }
 
 export default function Notifications() {
+  const { refresh } = useAuth();
   const [error, setError] = useState<string | null>(null);
-  const list = useAsync(() => api.get<{ notifications: Notification[] }>("/notifications"), []);
+  const list = useApi<{ notifications: Notification[] }>("/notifications");
   const reference = useReference();
   const notificationKinds = refOptions(reference.data?.groups, "notification_kinds");
   const kindLabel = refLabels(notificationKinds);
@@ -28,6 +31,7 @@ export default function Notifications() {
   async function markRead(id: string) {
     await api.patch(`/notifications/${id}`, {});
     list.reload();
+    void refresh();
   }
 
   async function markAll() {
@@ -35,6 +39,7 @@ export default function Notifications() {
     try {
       await api.post("/notifications/read-all", {});
       list.reload();
+      void refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Alınmadı");
     }
@@ -84,7 +89,7 @@ export default function Notifications() {
                       <span className="font-medium">{item.title}</span>
                       <Badge tone={(kindTone[item.kind] as Tone) ?? "gray"}>{kindLabel[item.kind] ?? item.kind}</Badge>
                     </div>
-                    <div className="mt-1 text-sm text-muted">{item.body}</div>
+                    <div className="mt-1 text-sm text-muted">{item.body.replace(/\s*\[[0-9a-f-]{36}\]$/, "")}</div>
                     <div className="mt-1 text-xs text-muted">{formatDate(item.created_at.slice(0, 10))}</div>
                   </div>
                   {!item.read_at && (

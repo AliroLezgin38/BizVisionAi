@@ -1,51 +1,78 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import AppLayout from "./components/layout/AppLayout";
 import { useAuth } from "./lib/auth";
-import { Loading } from "./components/ui/State";
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import BusinessProfile from "./pages/BusinessProfile";
-import SalesImport from "./pages/SalesImport";
-import Contracts from "./pages/Contracts";
-import Invoices from "./pages/Invoices";
-import Counterparties from "./pages/Counterparties";
-import TaxCalendar from "./pages/TaxCalendar";
-import TaxMonths from "./pages/TaxMonths";
-import Inventory from "./pages/Inventory";
-import FinancialAnalytics from "./pages/FinancialAnalytics";
-import AITrendSignals from "./pages/AITrendSignals";
-import StockPricing from "./pages/StockPricing";
-import AICopilot from "./pages/AICopilot";
-import Reports from "./pages/Reports";
-import Team from "./pages/Team";
-import Billing from "./pages/Billing";
-import Integrations from "./pages/Integrations";
-import Admin from "./pages/Admin";
-import Notifications from "./pages/Notifications";
-import Settings from "./pages/Settings";
+import { ErrorNote, Loading } from "./components/ui/State";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Toaster } from "./components/Toaster";
+import OrgSetup from "./pages/OrgSetup";
 
-function Protected({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+// Every page is its own chunk, so the first screen does not download all of them.
+const Login = lazy(() => import("./pages/Login"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const BusinessProfile = lazy(() => import("./pages/BusinessProfile"));
+const SalesImport = lazy(() => import("./pages/SalesImport"));
+const Contracts = lazy(() => import("./pages/Contracts"));
+const Invoices = lazy(() => import("./pages/Invoices"));
+const Counterparties = lazy(() => import("./pages/Counterparties"));
+const TaxCalendar = lazy(() => import("./pages/TaxCalendar"));
+const TaxMonths = lazy(() => import("./pages/TaxMonths"));
+const Inventory = lazy(() => import("./pages/Inventory"));
+const FinancialAnalytics = lazy(() => import("./pages/FinancialAnalytics"));
+const AITrendSignals = lazy(() => import("./pages/AITrendSignals"));
+const StockPricing = lazy(() => import("./pages/StockPricing"));
+const AICopilot = lazy(() => import("./pages/AICopilot"));
+const Reports = lazy(() => import("./pages/Reports"));
+const Team = lazy(() => import("./pages/Team"));
+const Billing = lazy(() => import("./pages/Billing"));
+const Integrations = lazy(() => import("./pages/Integrations"));
+const Admin = lazy(() => import("./pages/Admin"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const Settings = lazy(() => import("./pages/Settings"));
+
+function Screen({ children }: { children: ReactNode }) {
+  return <div className="mx-auto max-w-xl p-8">{children}</div>;
+}
+
+/** Waits for the session check; a server outage is reported instead of looking like a sign-out. */
+function useSessionGate(): ReactNode {
+  const { user, loading, error } = useAuth();
+  if (loading) return <Screen><Loading /></Screen>;
+  if (error && !user) return <Screen><ErrorNote message={error} /></Screen>;
+  return null;
+}
+
+function Protected() {
+  const { user, org } = useAuth();
   const location = useLocation();
-  if (loading) return <div className="p-8"><Loading /></div>;
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  return <>{children}</>;
+  const gate = useSessionGate();
+  if (gate) return gate;
+  if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+  if (!org) return <OrgSetup />;
+  // A different company means a fresh screen: nothing from the previous one may stay visible.
+  return <AppLayout key={org.id} />;
 }
 
 function GuestOnly({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
-  if (loading) return <div className="p-8"><Loading /></div>;
-  if (user) return <Navigate to="/" replace />;
-  return <>{children}</>;
+  const { user } = useAuth();
+  const location = useLocation();
+  const gate = useSessionGate();
+  if (gate) return gate;
+  if (user) return <Navigate to={(location.state as { from?: string } | null)?.from ?? "/"} replace />;
+  return children;
 }
 
 export default function App() {
   return (
     <BrowserRouter>
+      <Toaster />
+      <ErrorBoundary>
+      <Suspense fallback={<Screen><Loading /></Screen>}>
       <Routes>
         <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
-        <Route element={<Protected><AppLayout /></Protected>}>
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route element={<Protected />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/business-profile" element={<BusinessProfile />} />
           <Route path="/sales" element={<SalesImport />} />
@@ -69,6 +96,8 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      </Suspense>
+      </ErrorBoundary>
     </BrowserRouter>
   );
 }

@@ -1,102 +1,92 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { Router } from "express";
-import multer from "multer";
-import * as XLSX from "xlsx";
+import { Router, type Request } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { handler, parse, badRequest, notFound, pageParams } from "../lib/http.js";
+import { handler, parse, notFound, pageParams } from "../lib/http.js";
 import { requireOrg, requireRole, audit } from "../lib/auth.js";
-import { nowIso, todayIso, monthRange, isValidIso, monthOf, yearOf } from "../lib/dates.js";
-import { percent, toQepik, num } from "../lib/money.js";
-import { analyticsSummary, byProduct, getProfile, monthlySeries } from "../lib/store.js";
+import { nowIso, todayIso, isValidIso } from "../lib/dates.js";
+import { percent, toQepik } from "../lib/money.js";
+import { analyticsSummary, byProduct, getProfile, monthlySeries, type ProductRef } from "../lib/store.js";
+import { approvedRules, headlineRates } from "../lib/rules.js";
 import { inventoryOverview, productSalesStats } from "../lib/inventory.js";
+import { fireWebhooks, searchRegex } from "../lib/util.js";
+import { linkSalesToProducts } from "./imports.js";
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const isoDate = z.string().refine(isValidIso, "Tarix düzgün deyil");
 
 const productSchema = z.object({
-  sku: z.string().max(60).default(""),
-  name: z.string().min(1).max(200),
-  category: z.string().max(120).default(""),
-  brand: z.string().max(120).default(""),
-  unit: z.string().max(30).default("ədəd"),
-  costPrice: z.number().min(0).default(0),
-  salePrice: z.number().min(0).default(0),
-  stockQty: z.number().min(0).default(0),
-  minStock: z.number().min(0).default(0),
+  sku: z.string().trim().max(60).default(""),
+  name: z.string().trim().min(1, "Məhsulun adını yazın").max(200),
+  category: z.string().trim().max(120).default(""),
+  brand: z.string().trim().max(120).default(""),
+  unit: z.string().trim().max(30).default("ədəd"),
+  costPrice: z.number().min(0).max(1e9).default(0),
+  salePrice: z.number().min(0).max(1e9).default(0),
+  stockQty: z.number().min(-1e9).max(1e9).default(0),
+  minStock: z.number().min(0).max(1e9).default(0),
+});
+
+const productFields = (body: z.infer<typeof productSchema>) => ({
+  sku: body.sku,
+  name: body.name,
+  category: body.category,
+  brand: body.brand,
+  unit: body.unit || "ədəd",
+  cost_price: toQepik(body.costPrice),
+  sale_price: toQepik(body.salePrice),
+  stock_qty: body.stockQty,
+  min_stock: body.minStock,
+  stock_tracked: 1,
 });
 
 const saleSchema = z.object({
-  occurredOn: z.string().refine(isValidIso, "Tarix GG.AA.İİİİ formatında olmalıdır"),
-  customerName: z.string().max(200).default(""),
+  occurredOn: isoDate,
+  customerName: z.string().trim().max(200).default(""),
   productId: z.string().nullable().optional(),
-  productName: z.string().min(1).max(200),
-  qty: z.number().min(0.001).default(1),
-  unitPrice: z.number().min(0).default(0),
-  vatRate: z.number().min(0).max(100).default(18),
-  channel: z.string().max(60).default("manual"),
+  productName: z.string().trim().min(1).max(200),
+  qty: z.number().min(0.001).max(1e9).default(1),
+  unitPrice: z.number().min(0).max(1e9).default(0),
+  vatRate: z.number().min(0).max(100).optional(),
+  channel: z.string().trim().max(60).default("manual"),
   status: z.enum(["paid", "pending", "cancelled"]).default("paid"),
 });
 
-function normaliseHeader(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/ə/g, "e")
-    .replace(/ı/g, "i")
-    .replace(/ö/g, "o")
-    .replace(/ü/g, "u")
-    .replace(/ş/g, "s")
-    .replace(/ç/g, "c")
-    .replace(/ğ/g, "g")
-    .replace(/[^a-z0-9]/g, "");
-}
-
-const HEADER_ALIASES: Record<string, string[]> = {
-  date: ["tarix", "date", "tarixi", "satistarixi", "gun"],
-  product: ["mehsul", "product", "mehsulad", "malinadi", "mal", "ad"],
-  qty: ["miqdar", "miqdari", "qty", "quantity", "eded", "say"],
-  price: ["qiymet", "vahidqiymet", "price", "unitprice", "qiymeti"],
-  amount: ["mebleg", "meblag", "amount", "total", "cemi", "yekun"],
-  vat: ["edv", "vat", "edvmeblegi", "vergi"],
-  customer: ["musteri", "customer", "alici", "client"],
-  channel: ["kanal", "channel", "menbe", "source"],
-  status: ["status", "veziyyet", "state"],
-};
-
-function mapHeaders(headers: string[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  headers.forEach((header, index) => {
-    const normalised = normaliseHeader(header);
-    for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-      if (map[field] === undefined && aliases.includes(normalised)) map[field] = index;
-    }
-  });
-  return map;
-}
-
-function parseDateCell(value: unknown): string | null {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 10);
-  }
-  if (typeof value === "number") {
-    const parsed = XLSX.SSF.parse_date_code(value);
-    if (parsed) {
-      return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    }
-  }
-  const text = String(value ?? "").trim();
-  if (!text) return null;
-  if (isValidIso(text)) return text;
-  const dotted = /^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})$/.exec(text);
-  if (dotted) {
-    return `${dotted[3]}-${dotted[2].padStart(2, "0")}-${dotted[1].padStart(2, "0")}`;
-  }
-  return null;
+/** `from`/`to` query parameters; defaults to the current month so far. */
+function periodOf(req: Request): { from: string; to: string } {
+  const today = todayIso();
+  const pick = (value: unknown, fallback: string) => (isValidIso(String(value ?? "")) ? String(value) : fallback);
+  return { from: pick(req.query.from, `${today.slice(0, 7)}-01`), to: pick(req.query.to, today) };
 }
 
 export function dataRoutes(db: Db): Router {
   const router = Router();
 
+  /** One page of rows plus the row count and amount total of the whole filter. */
+  async function pageWithTotal(collection: string, filter: Record<string, unknown>, req: Request) {
+    const { limit, offset } = pageParams(req);
+    const [rows, [totals]] = await Promise.all([
+      db.collection(collection).find(filter, { sort: { occurred_on: -1, created_at: -1 }, skip: offset, limit }),
+      db.collection(collection).aggregate<{ count: number; amount: number }>([
+        { $match: filter },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            amount: { $sum: { $cond: [{ $eq: ["$status", "cancelled"] }, 0, "$amount"] } },
+          },
+        },
+      ]),
+    ]);
+    return { rows, total: totals?.count ?? 0, totalAmount: totals?.amount ?? 0 };
+  }
+
+  async function profileOf(orgId: string) {
+    const profile = await getProfile(db, orgId);
+    if (!profile) throw notFound("Biznes profili tapılmadı");
+    return profile;
+  }
+
+  // ---------------- Products ----------------
   router.get(
     "/products",
     handler(async (req, res) => {
@@ -104,14 +94,11 @@ export function dataRoutes(db: Db): Router {
       const { limit, offset } = pageParams(req);
       const search = String(req.query.search ?? "").trim();
       const filter: Record<string, unknown> = { org_id: auth.orgId };
-      if (search) {
-        const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-        filter.$or = [{ name: rx }, { sku: rx }];
-      }
-      const all = await db.collection<any>("products").find(filter);
-      all.sort((a, b) => (a.name < b.name ? -1 : 1));
-      const total = all.length;
-      const products = all.slice(offset, offset + limit);
+      if (search) filter.$or = [{ name: searchRegex(search) }, { sku: searchRegex(search) }];
+      const [products, total] = await Promise.all([
+        db.collection("products").find(filter, { sort: { name: 1 }, skip: offset, limit }),
+        db.collection("products").countDocuments(filter),
+      ]);
       res.json({ products, total });
     }),
   );
@@ -119,8 +106,7 @@ export function dataRoutes(db: Db): Router {
   router.get(
     "/inventory",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      res.json(await inventoryOverview(db, auth.orgId));
+      res.json(await inventoryOverview(db, requireOrg(req).orgId));
     }),
   );
 
@@ -141,21 +127,11 @@ export function dataRoutes(db: Db): Router {
       const auth = requireRole(req, "accountant");
       const body = parse(productSchema, req.body);
       const id = randomUUID();
-      await db.collection("products").insertOne({
-        id,
-        org_id: auth.orgId,
-        sku: body.sku,
-        name: body.name,
-        category: body.category,
-        brand: body.brand,
-        unit: body.unit,
-        cost_price: toQepik(body.costPrice),
-        sale_price: toQepik(body.salePrice),
-        stock_qty: body.stockQty,
-        min_stock: body.minStock,
-        created_at: nowIso(),
-      });
-      await audit(db, req, "product.create", "product", id);
+      await db.collection("products").insertOne({ id, org_id: auth.orgId, ...productFields(body), created_at: nowIso() });
+      await Promise.all([
+        linkSalesToProducts(db, auth.orgId, [{ id, name: body.name }]),
+        audit(db, req, "product.create", "product", id),
+      ]);
       res.status(201).json({ id });
     }),
   );
@@ -165,19 +141,10 @@ export function dataRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(productSchema, req.body);
-      const existing = await db.collection("products").findOne({ id: req.params.id, org_id: auth.orgId });
-      if (!existing) throw notFound("Məhsul tapılmadı");
-      await db.collection("products").updateOne({ id: req.params.id }, { $set: {
-        sku: body.sku,
-        name: body.name,
-        category: body.category,
-        brand: body.brand,
-        unit: body.unit,
-        cost_price: toQepik(body.costPrice),
-        sale_price: toQepik(body.salePrice),
-        stock_qty: body.stockQty,
-        min_stock: body.minStock,
-      } });
+      const id = String(req.params.id);
+      const updated = await db.collection("products").updateOne({ id, org_id: auth.orgId }, { $set: productFields(body) });
+      if (!updated) throw notFound("Məhsul tapılmadı");
+      await audit(db, req, "product.update", "product", id);
       res.json({ ok: true });
     }),
   );
@@ -186,7 +153,15 @@ export function dataRoutes(db: Db): Router {
     "/products/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.collection("products").deleteMany({ id: req.params.id, org_id: auth.orgId });
+      const id = String(req.params.id);
+      const removed = await db.collection("products").deleteMany({ id, org_id: auth.orgId });
+      if (!removed) throw notFound("Məhsul tapılmadı");
+      await Promise.all([
+        // Past sales stay and are grouped by their product name from now on.
+        db.collection("sales").updateMany({ org_id: auth.orgId, product_id: id }, { $set: { product_id: null } }),
+        db.collection("recommendations").deleteMany({ org_id: auth.orgId, product_id: id, status: "new" }),
+        audit(db, req, "product.delete", "product", id),
+      ]);
       res.json({ ok: true });
     }),
   );
@@ -196,22 +171,15 @@ export function dataRoutes(db: Db): Router {
     "/sales",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const { limit, offset } = pageParams(req);
       const from = String(req.query.from ?? "");
       const to = String(req.query.to ?? "");
       const search = String(req.query.search ?? "").trim();
+      const range = { ...(isValidIso(from) ? { $gte: from } : {}), ...(isValidIso(to) ? { $lte: to } : {}) };
       const filter: Record<string, unknown> = { org_id: auth.orgId };
-      if (from) filter.occurred_on = { ...(filter.occurred_on as object), $gte: from };
-      if (to) filter.occurred_on = { ...(filter.occurred_on as object), $lte: to };
-      if (search) {
-        const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-        filter.$or = [{ customer_name: rx }, { product_name: rx }];
-      }
-      const all = await db.collection<any>("sales").find(filter);
-      all.sort((a, b) => (a.occurred_on < b.occurred_on ? 1 : a.occurred_on > b.occurred_on ? -1 : (a.created_at < b.created_at ? 1 : -1)));
-      const total = all.length;
-      const sales = all.slice(offset, offset + limit);
-      res.json({ sales, total });
+      if (Object.keys(range).length) filter.occurred_on = range;
+      if (search) filter.$or = [{ customer_name: searchRegex(search) }, { product_name: searchRegex(search) }];
+      const { rows, ...totals } = await pageWithTotal("sales", filter, req);
+      res.json({ sales: rows, ...totals });
     }),
   );
 
@@ -220,30 +188,42 @@ export function dataRoutes(db: Db): Router {
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
       const body = parse(saleSchema, req.body);
+      const products = db.collection<ProductRef>("products");
+      const [profile, product] = await Promise.all([
+        getProfile(db, auth.orgId),
+        products.findOne({ org_id: auth.orgId, ...(body.productId ? { id: body.productId } : { name: body.productName }) }),
+      ]);
+      if (body.productId && !product) throw notFound("Məhsul tapılmadı");
+
+      const vatRate = body.vatRate ?? (profile?.tax_mode === "vat" ? 18 : 0);
       const net = toQepik(body.qty * body.unitPrice);
-      const vat = percent(net, body.vatRate);
+      const vat = percent(net, vatRate);
       const id = randomUUID();
+      const productName = product?.name ?? body.productName;
+      const movesStock = product !== null && body.status !== "cancelled";
       await db.collection("sales").insertOne({
         id,
         org_id: auth.orgId,
         occurred_on: body.occurredOn,
         customer_name: body.customerName,
-        product_id: body.productId ?? null,
-        product_name: body.productName,
+        product_id: product?.id ?? null,
+        product_name: productName,
         qty: body.qty,
         unit_price: toQepik(body.unitPrice),
         amount: net,
         vat_amount: vat,
-        vat_rate: body.vatRate,
+        vat_rate: vatRate,
         channel: body.channel,
         status: body.status,
-        source: "manual",
+        source: auth.via === "api_key" ? "api" : "manual",
+        stock_applied: movesStock ? 1 : 0,
         created_at: nowIso(),
       });
-      if (body.productId && body.status !== "cancelled") {
-        const p = await db.collection<any>("products").findOne({ id: body.productId, org_id: auth.orgId });
-        if (p) await db.collection("products").updateOne({ id: body.productId }, { $set: { stock_qty: (p.stock_qty ?? 0) - body.qty } });
-      }
+      await Promise.all([
+        movesStock && products.updateOne({ id: product.id, org_id: auth.orgId }, { $inc: { stock_qty: -body.qty } }),
+        audit(db, req, "sale.create", "sale", id),
+        fireWebhooks(db, auth.orgId, "sale.created", { id, productName, qty: body.qty, net, vat }),
+      ]);
       res.status(201).json({ id, net, vat });
     }),
   );
@@ -252,130 +232,16 @@ export function dataRoutes(db: Db): Router {
     "/sales/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.collection("sales").deleteMany({ id: req.params.id, org_id: auth.orgId });
+      const id = String(req.params.id);
+      const sale = await db
+        .collection<{ product_id: string | null; qty: number; stock_applied?: number }>("sales")
+        .findOneAndDelete({ id, org_id: auth.orgId });
+      if (!sale) throw notFound("Satış tapılmadı");
+      if (sale.stock_applied && sale.product_id) {
+        await db.collection("products").updateOne({ id: sale.product_id, org_id: auth.orgId }, { $inc: { stock_qty: sale.qty } });
+      }
+      await audit(db, req, "sale.delete", "sale", id);
       res.json({ ok: true });
-    }),
-  );
-
-  router.post(
-    "/sales/import",
-    upload.single("file"),
-    handler(async (req, res) => {
-      const auth = requireRole(req, "accountant");
-      if (!req.file) throw badRequest("Fayl seçilməyib");
-      const name = req.file.originalname || "import.xlsx";
-      let workbook: XLSX.WorkBook;
-      try {
-        if (name.toLowerCase().endsWith(".csv")) {
-          let text = req.file.buffer.toString("utf8");
-          const firstLine = text.split(/\r?\n/)[0] ?? "";
-          if (!firstLine.includes(",") && firstLine.includes(";")) {
-            text = text
-              .split(/\r?\n/)
-              .map((line) => line.replace(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/g, ","))
-              .join("\n");
-          }
-          workbook = XLSX.read(text, { type: "string" });
-        } else {
-          workbook = XLSX.read(req.file.buffer, { type: "buffer" });
-        }
-      } catch {
-        throw badRequest("Fayl oxuna bilmədi. CSV və ya XLSX yükləyin.");
-      }
-      const sheet = workbook.Sheets[workbook.SheetNames[0] ?? ""];
-      if (!sheet) throw badRequest("Faylda iş vərəqi tapılmadı");
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-      if (!rows.length) throw badRequest("Fayl boşdur");
-
-      const headers = Object.keys(rows[0]);
-      const columnMap = mapHeaders(headers);
-      if (columnMap.date === undefined || columnMap.product === undefined) {
-        throw badRequest("Faylda 'tarix' və 'məhsul' sütunları tapılmadı", {
-          detectedColumns: headers,
-          expected: ["tarix", "məhsul", "miqdar", "qiymət"],
-        });
-      }
-      const headerNames = headers;
-
-      const errors: { row: number; message: string }[] = [];
-      let okCount = 0;
-      let totalRows = 0;
-
-      for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index];
-        totalRows += 1;
-        const get = (field: string): unknown => {
-          const position = columnMap[field];
-          if (position === undefined) return "";
-          return row[headerNames[position] ?? ""];
-        };
-        const date = parseDateCell(get("date"));
-        const productName = String(get("product") ?? "").trim();
-        if (!date) {
-          errors.push({ row: index + 2, message: "Tarix oxunmadı" });
-          continue;
-        }
-        if (!productName) {
-          errors.push({ row: index + 2, message: "Məhsul adı boşdur" });
-          continue;
-        }
-        const qty = num(get("qty"), 1) || 1;
-        const price = toQepik(num(get("price"), 0));
-        let amount = toQepik(num(get("amount"), 0));
-        if (!amount) amount = Math.round(qty * price);
-        if (amount <= 0) {
-          errors.push({ row: index + 2, message: "Məbləğ və ya qiymət göstərilməyib" });
-          continue;
-        }
-        const rawVat = String(get("vat") ?? "").trim();
-        const vatRate = rawVat === "" ? 18 : num(rawVat, 18);
-        const vat = rawVat === "" ? percent(amount, 18) : percent(amount, vatRate);
-        const statusText = String(get("status") ?? "").toLowerCase();
-        const status = statusText.includes("ləğv") || statusText.includes("cancel") ? "cancelled" : statusText.includes("gözl") ? "pending" : "paid";
-
-        await db.collection("sales").insertOne({
-          id: randomUUID(),
-          org_id: auth.orgId,
-          occurred_on: date,
-          customer_name: String(get("customer") ?? "").trim(),
-          product_name: productName,
-          qty,
-          unit_price: price || Math.round(amount / qty),
-          amount,
-          vat_amount: vat,
-          vat_rate: vatRate,
-          channel: String(get("channel") ?? "import").trim() || "import",
-          status,
-          source: "import",
-          created_at: nowIso(),
-        });
-        okCount += 1;
-      }
-
-      const importId = randomUUID();
-      await db.collection("imports").insertOne({
-        id: importId,
-        org_id: auth.orgId,
-        filename: name,
-        row_count: totalRows,
-        ok_count: okCount,
-        error_count: errors.length,
-        errors: JSON.stringify(errors.slice(0, 100)),
-        created_by: auth.userId,
-        created_at: nowIso(),
-      });
-      await audit(db, req, "sales.import", "import", importId, { okCount, errors: errors.length });
-      res.status(201).json({ importId, rowCount: totalRows, okCount, errorCount: errors.length, errors: errors.slice(0, 50) });
-    }),
-  );
-
-  router.get(
-    "/imports",
-    handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const rows = await db.collection<any>("imports").find({ org_id: auth.orgId });
-      rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-      res.json({ imports: rows.slice(0, 20) });
     }),
   );
 
@@ -383,10 +249,8 @@ export function dataRoutes(db: Db): Router {
   router.get(
     "/expenses",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const rows = await db.collection<any>("expenses").find({ org_id: auth.orgId });
-      rows.sort((a, b) => (a.occurred_on < b.occurred_on ? 1 : -1));
-      res.json({ expenses: rows.slice(0, 100) });
+      const { rows, ...totals } = await pageWithTotal("expenses", { org_id: requireOrg(req).orgId }, req);
+      res.json({ expenses: rows, ...totals });
     }),
   );
 
@@ -396,10 +260,10 @@ export function dataRoutes(db: Db): Router {
       const auth = requireRole(req, "accountant");
       const body = parse(
         z.object({
-          occurredOn: z.string().refine(isValidIso, "Tarix düzgün deyil"),
-          category: z.string().max(80).default("digər"),
-          description: z.string().max(300).default(""),
-          amount: z.number().min(0.01),
+          occurredOn: isoDate,
+          category: z.string().trim().max(80).default(""),
+          description: z.string().trim().max(300).default(""),
+          amount: z.number().min(0.01).max(1e9),
         }),
         req.body,
       );
@@ -408,11 +272,12 @@ export function dataRoutes(db: Db): Router {
         id,
         org_id: auth.orgId,
         occurred_on: body.occurredOn,
-        category: body.category,
+        category: body.category || "digər",
         description: body.description,
         amount: toQepik(body.amount),
         created_at: nowIso(),
       });
+      await audit(db, req, "expense.create", "expense", id);
       res.status(201).json({ id });
     }),
   );
@@ -421,7 +286,10 @@ export function dataRoutes(db: Db): Router {
     "/expenses/:id",
     handler(async (req, res) => {
       const auth = requireRole(req, "accountant");
-      await db.collection("expenses").deleteMany({ id: req.params.id, org_id: auth.orgId });
+      const id = String(req.params.id);
+      const removed = await db.collection("expenses").deleteMany({ id, org_id: auth.orgId });
+      if (!removed) throw notFound("Xərc tapılmadı");
+      await audit(db, req, "expense.delete", "expense", id);
       res.json({ ok: true });
     }),
   );
@@ -431,13 +299,10 @@ export function dataRoutes(db: Db): Router {
     "/analytics/summary",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const today = todayIso();
-      const from = String(req.query.from ?? monthRange(yearOf(today), monthOf(today)).start);
-      const to = String(req.query.to ?? today);
-      const summary = await analyticsSummary(db, auth.orgId, profile, from, to);
-      res.json({ period: { from, to }, summary, taxMode: profile.tax_mode });
+      const profile = await profileOf(auth.orgId);
+      const period = periodOf(req);
+      const summary = await analyticsSummary(db, auth.orgId, profile, period.from, period.to);
+      res.json({ period, summary, taxMode: profile.tax_mode });
     }),
   );
 
@@ -453,14 +318,8 @@ export function dataRoutes(db: Db): Router {
   router.get(
     "/analytics/by-product",
     handler(async (req, res) => {
-      const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const today = todayIso();
-      const from = String(req.query.from ?? monthRange(yearOf(today), monthOf(today)).start);
-      const to = String(req.query.to ?? today);
-      const rows = await byProduct(db, auth.orgId, from, to);
-      res.json({ products: rows, period: { from, to } });
+      const period = periodOf(req);
+      res.json({ products: await byProduct(db, requireOrg(req).orgId, period.from, period.to), period });
     }),
   );
 
@@ -468,20 +327,22 @@ export function dataRoutes(db: Db): Router {
     "/analytics/tax-comparison",
     handler(async (req, res) => {
       const auth = requireOrg(req);
-      const profile = await getProfile(db, auth.orgId);
-      if (!profile) throw notFound("Biznes profili tapılmadı");
-      const today = todayIso();
-      const from = String(req.query.from ?? monthRange(yearOf(today), monthOf(today)).start);
-      const to = String(req.query.to ?? today);
-      const summary = await analyticsSummary(db, auth.orgId, profile, from, to);
-      const base = Math.max(0, summary.grossProfit - summary.expenses);
-      const modes = [
-        { mode: "simplified", label: "Sadələşdirilmiş (2%)", amount: percent(summary.revenue, 2) },
-        { mode: "simplified_catering", label: "İaşə sadələşdirilmiş (8%)", amount: percent(summary.revenue, 8) },
-        { mode: "profit", label: "Mənfəət vergisi (20%)", amount: percent(base, 20) },
-        { mode: "vat", label: "ƏDV rejimi (mənfəət 20% + ƏDV)", amount: summary.vat + percent(base, 20) },
-      ];
-      res.json({ comparison: modes, current: profile.tax_mode, note: "Müqayisə cari dövrün faktiki rəqəmləri əsasında aparılıb; qərar üçün mühasibə müraciət edin." });
+      const profile = await profileOf(auth.orgId);
+      const { from, to } = periodOf(req);
+      const [summary, rules] = await Promise.all([analyticsSummary(db, auth.orgId, profile, from, to), approvedRules(db)]);
+      const rates = headlineRates(rules);
+      const profitTax = percent(Math.max(0, summary.grossProfit - summary.expenses), rates.profit);
+      const vat = profile.tax_mode === "vat" ? summary.vat : percent(summary.revenue, 18);
+      res.json({
+        comparison: [
+          { mode: "simplified", label: `Sadələşdirilmiş (${rates.simplified}%)`, amount: percent(summary.revenue, rates.simplified) },
+          { mode: "simplified_catering", label: `İaşə sadələşdirilmiş (${rates.catering}%)`, amount: percent(summary.revenue, rates.catering) },
+          { mode: "profit", label: `Mənfəət vergisi (${rates.profit}%)`, amount: profitTax },
+          { mode: "vat", label: `ƏDV rejimi (mənfəət ${rates.profit}% + ƏDV)`, amount: vat + profitTax },
+        ],
+        current: profile.tax_mode,
+        note: "Müqayisə cari dövrün faktiki rəqəmləri əsasında aparılıb; qərar üçün mühasibə müraciət edin.",
+      });
     }),
   );
 

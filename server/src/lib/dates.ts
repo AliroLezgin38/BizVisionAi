@@ -27,8 +27,12 @@ export function toIso(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Azerbaijan is UTC+4 all year round (no daylight saving). */
+const BAKU_OFFSET_MS = 4 * 60 * 60 * 1000;
+
+/** Today's date in Baku, whatever timezone the host runs in (Vercel uses UTC). */
 export function todayIso(): string {
-  return toIso(new Date());
+  return new Date(Date.now() + BAKU_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export function nowIso(): string {

@@ -3,7 +3,8 @@ import { ArrowDownRight, ArrowUpRight, Minus, RefreshCw, Sparkles } from "lucide
 import { AICard, Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice } from "../components/ui/State";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { formatDate } from "../lib/format";
+import { useApi } from "../lib/useApi";
 import { refLabels, refOptions, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -33,6 +34,12 @@ const directionIcon = {
   flat: <Minus size={16} className="text-muted" />,
 };
 
+const SOURCE_LABEL: Record<string, string> = {
+  internal_sales: "Öz satışlarınız",
+  google_trends: "Google Trends (AZ)",
+  manual: "Əl ilə",
+};
+
 export default function AITrendSignals() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,8 +47,8 @@ export default function AITrendSignals() {
   const [showImport, setShowImport] = useState(false);
   const [manual, setManual] = useState({ keyword: "", category: "", direction: "up", score: "60" });
 
-  const signals = useAsync(() => api.get<{ signals: Signal[]; provider: string }>("/trends/signals"), []);
-  const status = useAsync(() => api.get<AiStatus>("/ai/status"), []);
+  const signals = useApi<{ signals: Signal[]; provider: string }>("/trends/signals");
+  const status = useApi<AiStatus>("/ai/status");
   const reference = useReference();
   const trendDirections = refOptions(reference.data?.groups, "trend_directions");
   const directionLabel = refLabels(trendDirections);
@@ -108,7 +115,7 @@ export default function AITrendSignals() {
       {notice && <Notice tone="success">{notice}</Notice>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label="Siqnal sayı" value={String(list.length)} note={`mənbə: ${signals.data?.provider ?? "internal_sales"}`} />
+        <StatCard label="Siqnal sayı" value={String(list.length)} note={`mənbə: ${signals.data?.provider ?? "—"}`} />
         <StatCard label="Yüksələn kateqoriya" value={String(rising)} note="tələb artımı" />
         <StatCard label="Orta bal" value={String(avg)} note="0–100 şkalası" />
       </div>
@@ -148,7 +155,7 @@ export default function AITrendSignals() {
                     </span>
                   </td>
                   <td>{row.score}</td>
-                  <td className="text-muted">{row.source}</td>
+                  <td className="text-muted">{SOURCE_LABEL[row.source] ?? row.source}</td>
                   <td className="whitespace-nowrap text-muted">{formatDate(row.captured_at.slice(0, 10))}</td>
                 </tr>
               ))}

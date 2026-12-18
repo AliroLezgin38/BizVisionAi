@@ -43,9 +43,11 @@ export async function ingestDocument(
   await db.collection("ai_documents").insertOne({ id: documentId, org_id: input.orgId, title: input.title, source: input.source, category: input.category, created_at: nowIso() });
   const chunks = chunkText(input.body);
   const vectors = await embed(chunks);
-  for (let i = 0; i < chunks.length; i += 1) {
-    await db.collection("ai_chunks").insertOne({ id: randomUUID(), document_id: documentId, org_id: input.orgId, ordinal: i, content: chunks[i], embedding: JSON.stringify(vectors[i]), created_at: nowIso() });
-  }
+  await db.collection("ai_chunks").insertMany(
+    chunks.map((content, ordinal) => ({
+      id: randomUUID(), document_id: documentId, org_id: input.orgId, ordinal, content, embedding: JSON.stringify(vectors[ordinal]), created_at: nowIso(),
+    })),
+  );
   return { documentId, chunks: chunks.length };
 }
 
@@ -59,15 +61,19 @@ export async function retrieve(
   query: string,
   limit = 5,
 ): Promise<ChunkSource[]> {
-  const chunkRows = await db.collection<any>("ai_chunks").find({});
-  const docs = await db.collection<any>("ai_documents").find({});
+  const visible = { org_id: { $in: [orgId, null] } };
+  const [chunkRows, docs, [embedded]] = await Promise.all([
+    db.collection<any>("ai_chunks").find(visible),
+    db.collection<any>("ai_documents").find(visible),
+    embed([query]),
+  ]);
   const docById = new Map(docs.map((d: any) => [d.id, d]));
-  const rows = chunkRows.filter((c: any) => c.org_id === orgId || c.org_id === null).map((c: any) => {
+  const rows = chunkRows.map((c: any) => {
     const d = docById.get(c.document_id);
     return { id: c.id, document_id: c.document_id, title: d?.title, source: d?.source, content: c.content, embedding: c.embedding };
   });
   if (!rows.length) return [];
-  const queryVector = (await embed([query]))[0] ?? localEmbedding(query);
+  const queryVector = embedded ?? localEmbedding(query);
   // Chunks are embedded with whatever model was configured when they were ingested.
   // Compare each stored vector against an embedding of the same dimension so a
   // model switch (AI key added later) does not turn old local vectors into noise.
@@ -117,6 +123,7 @@ export async function groundedAnswer(
   orgId: string,
   question: string,
   facts: string,
+  history: { role: "user" | "assistant"; content: string }[] = [],
 ): Promise<GroundedAnswer> {
   const sources = await retrieve(db, orgId, question, 5);
   const context = sources
@@ -135,8 +142,10 @@ export async function groundedAnswer(
         "4) Vergi/hüquq məsələlərində qeyd et ki, məlumat məsləhət xarakteri daşıyır və ekspert təsdiqi lazımdır.",
         "5) Qısa, konkret və peşəkar ol. Maksimum 250 söz.",
         "6) «KONTEKST» və ya «FAKTLAR» kimi bölmə adlarını cavabda yazma; birbaşa cavabı ver.",
+        "7) Əvvəlki mesajları yalnız söhbətin mövzusunu anlamaq üçün istifadə et; rəqəmləri həmişə son FAKTLAR-dan götür.",
       ].join("\n"),
     },
+    ...history,
     {
       role: "user" as const,
       content: `KONTEKST:\n${context || "(əlavə sənəd tapılmadı)"}\n\nFAKTLAR (sistem tərəfindən hesablanıb):\n${facts}\n\nSUAL: ${question}`,

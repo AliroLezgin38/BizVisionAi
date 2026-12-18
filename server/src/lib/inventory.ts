@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Db } from "../db/client.js";
 import { addDays, addMonths, todayIso } from "./dates.js";
+import type { ProductRef } from "./store.js";
 import { pct } from "./money.js";
 
 export interface InventoryProductRow {
@@ -16,6 +17,8 @@ export interface InventoryProductRow {
   minStock: number;
   stockValue: number;
   stockStatus: "out" | "low" | "ok";
+  /** False while the stock of an auto-created product has not been entered. */
+  stockTracked: boolean;
   soldQty: number;
   revenue: number;
   profit: number;
@@ -35,6 +38,16 @@ function stockStatusOf(stockQty: number, minStock: number): "out" | "low" | "ok"
   return "ok";
 }
 
+interface ProductSales {
+  qty: number;
+  revenue: number;
+  orders: number;
+  qty30: number;
+  revenue30: number;
+  qty90: number;
+  last: string | null;
+}
+
 /**
  * Stock on hand plus each product's all-time / 30-day / 90-day sales figures.
  * Everything is derived from the `products` and `sales` rows — nothing is mocked.
@@ -44,42 +57,28 @@ export async function inventoryOverview(db: Db, orgId: string) {
   const from30 = addDays(today, -29);
   const from90 = addDays(today, -89);
 
-  const productsRaw = await db.collection<any>("products").find({ org_id: orgId });
-  productsRaw.sort((a, b) => (a.name < b.name ? -1 : 1));
-  const products = productsRaw.map((p: any) => ({
-    id: p.id, sku: p.sku, name: p.name, category: p.category, brand: p.brand, unit: p.unit,
-    cost_price: p.cost_price, sale_price: p.sale_price, stock_qty: p.stock_qty, min_stock: p.min_stock,
-  }));
-
-  const salesRaw = await db.collection<any>("sales").find({ org_id: orgId });
-  const sales = salesRaw
-    .filter((s: any) => s.status !== "cancelled" && s.product_id)
-    .map((s: any) => ({ product_id: s.product_id, occurred_on: s.occurred_on, qty: s.qty, amount: s.amount }));
-
-  type Acc = {
-    qty: number;
-    revenue: number;
-    orders: number;
-    qty30: number;
-    revenue30: number;
-    qty90: number;
-    last: string | null;
-  };
-  const acc = new Map<string, Acc>();
-  for (const sale of sales) {
-    const key = String(sale.product_id);
-    const row = acc.get(key) ?? { qty: 0, revenue: 0, orders: 0, qty30: 0, revenue30: 0, qty90: 0, last: null };
-    row.qty += Number(sale.qty);
-    row.revenue += Number(sale.amount);
-    row.orders += 1;
-    if (sale.occurred_on >= from30) {
-      row.qty30 += Number(sale.qty);
-      row.revenue30 += Number(sale.amount);
-    }
-    if (sale.occurred_on >= from90) row.qty90 += Number(sale.qty);
-    if (!row.last || sale.occurred_on > row.last) row.last = sale.occurred_on;
-    acc.set(key, row);
-  }
+  const since = (from: string, value: unknown) => ({ $sum: { $cond: [{ $gte: ["$occurred_on", from] }, value, 0] } });
+  const [products, sales] = await Promise.all([
+    db
+      .collection<ProductRef & { brand: string; unit: string; stock_tracked?: number }>("products")
+      .find({ org_id: orgId }, { sort: { name: 1 } }),
+    db.collection("sales").aggregate<ProductSales & { _id: string }>([
+      { $match: { org_id: orgId, status: { $ne: "cancelled" }, product_id: { $ne: null } } },
+      {
+        $group: {
+          _id: "$product_id",
+          qty: { $sum: "$qty" },
+          revenue: { $sum: "$amount" },
+          orders: { $sum: 1 },
+          qty30: since(from30, "$qty"),
+          revenue30: since(from30, "$amount"),
+          qty90: since(from90, "$qty"),
+          last: { $max: "$occurred_on" },
+        },
+      },
+    ]),
+  ]);
+  const acc = new Map<string, ProductSales>(sales.map((row) => [row._id, row]));
 
   const rows: InventoryProductRow[] = products.map((product) => {
     const stats = acc.get(product.id) ?? {
@@ -94,7 +93,8 @@ export async function inventoryOverview(db: Db, orgId: string) {
     const costPrice = Number(product.cost_price);
     const stockQty = Number(product.stock_qty);
     const minStock = Number(product.min_stock);
-    const profit = stats.revenue - costPrice * stats.qty;
+    const stockTracked = product.stock_tracked !== 0;
+    const profit = Math.round(stats.revenue - costPrice * stats.qty);
     const dailyRate = stats.qty30 / 30;
     return {
       id: product.id,
@@ -107,8 +107,9 @@ export async function inventoryOverview(db: Db, orgId: string) {
       salePrice: Number(product.sale_price),
       stockQty,
       minStock,
-      stockValue: stockQty * costPrice,
-      stockStatus: stockStatusOf(stockQty, minStock),
+      stockValue: Math.round(Math.max(0, stockQty) * costPrice),
+      stockStatus: stockTracked ? stockStatusOf(stockQty, minStock) : "ok",
+      stockTracked,
       soldQty: stats.qty,
       revenue: stats.revenue,
       profit,
@@ -118,7 +119,7 @@ export async function inventoryOverview(db: Db, orgId: string) {
       revenue30: stats.revenue30,
       soldQty90: stats.qty90,
       lastSaleAt: stats.last,
-      daysCover: dailyRate > 0 ? Math.round((stockQty / dailyRate) * 10) / 10 : null,
+      daysCover: stockTracked && dailyRate > 0 ? Math.round((Math.max(0, stockQty) / dailyRate) * 10) / 10 : null,
     };
   });
 
@@ -147,10 +148,10 @@ export async function productSalesStats(db: Db, orgId: string, productId: string
     sale_price: productRaw.sale_price, stock_qty: productRaw.stock_qty, min_stock: productRaw.min_stock,
   };
 
-  const salesRaw = await db.collection<any>("sales").find({ org_id: orgId, product_id: productId });
+  const salesRaw = await db
+    .collection<any>("sales")
+    .find({ org_id: orgId, product_id: productId, status: { $ne: "cancelled" } }, { sort: { occurred_on: 1, created_at: 1 } });
   const sales = salesRaw
-    .filter((s: any) => s.status !== "cancelled")
-    .sort((a: any, b: any) => (a.occurred_on < b.occurred_on ? -1 : a.occurred_on > b.occurred_on ? 1 : (a.created_at < b.created_at ? -1 : 1)))
     .map((s: any) => ({
       id: s.id, occurred_on: s.occurred_on, customer_name: s.customer_name, qty: s.qty,
       unit_price: s.unit_price, amount: s.amount, vat_amount: s.vat_amount, channel: s.channel, status: s.status,

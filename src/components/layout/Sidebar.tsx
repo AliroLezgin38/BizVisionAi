@@ -6,7 +6,7 @@ import { navGroups, navItems } from "./navItems";
 import { Logo } from "./Logo";
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { user, org, subscription, logout } = useAuth();
+  const { user, org, subscription, platformAdmin, logout } = useAuth();
   const initials = (user?.full_name ?? "BV")
     .split(" ")
     .map((part) => part.charAt(0))
@@ -32,7 +32,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
         <nav className="sidebar-scroll mt-6 flex-1 space-y-4 overflow-y-auto pr-1">
           {navGroups.map((group) => {
-            const items = navItems.filter((item) => item.group === group);
+            const items = navItems.filter((item) => item.group === group && (!item.adminOnly || platformAdmin));
             if (!items.length) return null;
             return (
               <div key={group}>
@@ -69,7 +69,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             <span className="truncate">{org?.name ?? "BizVision"}</span>
           </div>
           <div className="mt-1 font-semibold text-white">
-            {subscription ? `BizVision ${subscription.plan}` : "BizVision"}
+            {subscription ? `BizVision ${subscription.plan.charAt(0).toUpperCase()}${subscription.plan.slice(1)}` : "BizVision"}
           </div>
           <NavLink to="/billing" className="mt-2 inline-flex items-center gap-2 text-xs text-white">
             Planı idarə et <ArrowRight size={14} />

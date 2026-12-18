@@ -60,7 +60,7 @@ export function cosine(a: number[], b: number[]): number {
   return dot / (Math.sqrt(na) * Math.sqrt(nb));
 }
 
-async function request<T>(baseUrl: string, apiKey: string, path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
+async function request<T>(baseUrl: string, apiKey: string, path: string, body: unknown, timeoutMs = 30_000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -99,7 +99,7 @@ export async function embed(texts: string[]): Promise<number[][]> {
     const data = await request<{ data: { embedding: number[] }[] }>(env.ai.embedBaseUrl, env.ai.embedApiKey, "/embeddings", {
       model: env.ai.embedModel,
       input: texts,
-    });
+    }, 10_000);
     return data.data.map((item) => item.embedding);
   } catch (error) {
     // Only a definitive 4xx means the model cannot embed; transient failures retry next time.
@@ -122,41 +122,4 @@ export async function chat(messages: ChatMessage[], temperature = 0.2): Promise<
     model: data.model ?? env.ai.chatModel,
     configured: true,
   };
-}
-
-/** Streams a chat completion and yields text deltas. */
-export async function* chatStream(messages: ChatMessage[], temperature = 0.2): AsyncGenerator<string> {
-  if (!isAiConfigured) return;
-  const res = await fetch(`${env.ai.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${env.ai.apiKey}`,
-    },
-    body: JSON.stringify({ model: env.ai.chatModel, messages, temperature, stream: true }),
-  });
-  if (!res.ok || !res.body) throw new Error(`AI API ${res.status}`);
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "[DONE]") return;
-      try {
-        const json = JSON.parse(payload) as { choices: { delta?: { content?: string } }[] };
-        const delta = json.choices?.[0]?.delta?.content;
-        if (delta) yield delta;
-      } catch {
-        // ignore malformed keep-alive frames
-      }
-    }
-  }
 }

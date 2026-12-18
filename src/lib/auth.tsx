@@ -1,3 +1,5 @@
+import { api } from "./api";
+import { clearApiCache } from "./useApi";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export interface AuthUser {
@@ -5,7 +7,11 @@ export interface AuthUser {
   email: string;
   full_name: string;
   phone: string;
-  role: string;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
 }
 
 export interface BusinessProfile {
@@ -23,115 +29,118 @@ export interface BusinessProfile {
   employees_count: number;
   monthly_payroll: number;
   updated_at: string;
+  email_reminders?: boolean;
 }
 
 interface MeResponse {
   user: AuthUser | null;
-  org: { id: string; name: string } | null;
+  org: Organization | null;
+  orgs: Organization[];
   profile: BusinessProfile | null;
-  role: string;
+  role: string | null;
   subscription: { plan: string; status: string } | null;
+  platformAdmin: boolean;
+  unread: number;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
-  org: { id: string; name: string } | null;
+  org: Organization | null;
+  orgs: Organization[];
   profile: BusinessProfile | null;
   role: string;
+  /** Owners and accountants may change data; viewers only read. */
+  canEdit: boolean;
+  platformAdmin: boolean;
   subscription: { plan: string; status: string } | null;
+  unread: number;
   loading: boolean;
+  /** Set when the session could not be checked (server unreachable). */
+  error: string | null;
   refresh: () => Promise<void>;
+  switchOrg: (orgId: string) => Promise<void>;
+  createOrg: (input: CompanyInput) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   logout: () => Promise<void>;
 }
 
-export interface RegisterInput {
+export interface CompanyInput {
+  companyName: string;
+  voen: string;
+  taxMode: string;
+  sector: string;
+}
+
+export interface RegisterInput extends CompanyInput {
   email: string;
   password: string;
   fullName: string;
   phone: string;
-  companyName: string;
-  voen: string;
-  taxMode: "vat" | "simplified" | "simplified_catering" | "profit";
-  sector: string;
   consent: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "include",
-  });
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(String(data.error ?? "Xəta baş verdi"));
-  }
-  return data as T;
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const me = await call<MeResponse>("/auth/me");
-      setState(me);
-    } catch {
-      setState(null);
+      setState(await api.get<MeResponse>("/auth/me"));
+      setError(null);
+    } catch (err) {
+      // A network failure is not a sign-out: keep whoever was signed in.
+      setError(err instanceof Error ? err.message : "Server cavab vermir");
     } finally {
       setLoading(false);
     }
   }, []);
 
+  /** Anything that changes who is looking, or at which company. */
+  const enter = useCallback(
+    async (action: () => Promise<unknown>) => {
+      await action();
+      clearApiCache();
+      await refresh();
+    },
+    [refresh],
+  );
+
   useEffect(() => {
     queueMicrotask(() => void refresh());
-    const handler = () => setState(null);
-    window.addEventListener("bv:unauthorized", handler);
-    return () => window.removeEventListener("bv:unauthorized", handler);
+    const signedOut = () => {
+      clearApiCache();
+      setState(null);
+    };
+    window.addEventListener("bv:unauthorized", signedOut);
+    return () => window.removeEventListener("bv:unauthorized", signedOut);
   }, [refresh]);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      await call("/auth/login", { email, password });
-      await refresh();
-    },
-    [refresh],
-  );
-
-  const register = useCallback(
-    async (input: RegisterInput) => {
-      await call("/auth/register", input);
-      await refresh();
-    },
-    [refresh],
-  );
-
-  const logout = useCallback(async () => {
-    await call("/auth/logout", {});
-    setState(null);
-  }, []);
-
-  const value = useMemo<AuthContextValue>(
-    () => ({
+  const value = useMemo<AuthContextValue>(() => {
+    const role = state?.role ?? "viewer";
+    return {
       user: state?.user ?? null,
       org: state?.org ?? null,
+      orgs: state?.orgs ?? [],
       profile: state?.profile ?? null,
-      role: state?.role ?? "viewer",
+      role,
+      canEdit: role === "owner" || role === "accountant",
+      platformAdmin: state?.platformAdmin ?? false,
       subscription: state?.subscription ?? null,
+      unread: state?.unread ?? 0,
       loading,
+      error,
       refresh,
-      login,
-      register,
-      logout,
-    }),
-    [state, loading, refresh, login, register, logout],
-  );
+      login: (email, password) => enter(() => api.post("/auth/login", { email, password })),
+      register: (input) => enter(() => api.post("/auth/register", input)),
+      logout: () => enter(() => api.post("/auth/logout")),
+      switchOrg: (orgId) => enter(() => api.post("/orgs/switch", { orgId })),
+      createOrg: (input) => enter(() => api.post("/orgs", input)),
+    };
+  }, [state, loading, error, refresh, enter]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

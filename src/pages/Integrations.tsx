@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { useApi } from "../lib/useApi";
 import { Copy, KeyRound, Plug, RefreshCw, Trash2 } from "lucide-react";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select } from "../components/ui/State";
 import { api } from "../lib/api";
-import { formatDate, useAsync } from "../lib/format";
+import { formatDate } from "../lib/format";
 import { refOptions, useReference } from "../lib/reference";
 import { ReferenceNotice } from "../components/ReferenceNotice";
 
@@ -33,17 +34,6 @@ interface Webhook {
   created_at: string;
 }
 
-interface DatabaseStatus {
-  configured: boolean;
-  connected: boolean;
-  database: string;
-  clusterHint: string | null;
-  collections: { name: string; count: number }[];
-  recentEvents: { id: string; action: string; entity: string; createdAt: string }[];
-  error: string | null;
-  role: string;
-}
-
 interface Contract {
   version: string;
   description: string;
@@ -57,6 +47,7 @@ export default function Integrations() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [newSecret, setNewSecret] = useState<string | null>(null);
   const [showIntegration, setShowIntegration] = useState(false);
   const [showHook, setShowHook] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -65,11 +56,7 @@ export default function Integrations() {
   const [hookForm, setHookForm] = useState({ url: "", events: "*" });
   const [keyName, setKeyName] = useState("1C inteqrasiyası");
 
-  const data = useAsync(
-    () => api.get<{ integrations: Integration[]; apiKeys: ApiKey[]; webhooks: Webhook[]; contract: Contract }>("/integrations"),
-    [],
-  );
-  const database = useAsync(() => api.get<DatabaseStatus>("/integrations/database"), []);
+  const data = useApi<{ integrations: Integration[]; apiKeys: ApiKey[]; webhooks: Webhook[]; contract: Contract }>("/integrations");
   const reference = useReference();
   const integrationKinds = refOptions(reference.data?.groups, "integration_kinds");
 
@@ -90,11 +77,16 @@ export default function Integrations() {
     setError(null);
     try {
       const result = await api.post<{ products: number }>(`/integrations/${id}/sync`);
-      setNotice(`Sinxronizasiya tamamlandı: ${result.products} məhsul.`);
+      setNotice(`Bağlantı yoxlanıldı, webhook-lara siqnal göndərildi. Kataloqda ${result.products} məhsul var.`);
       data.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sinxronizasiya alınmadı");
     }
+  }
+
+  async function removeIntegration(id: string) {
+    await api.del(`/integrations/${id}`);
+    data.reload();
   }
 
   async function createKey(event: React.FormEvent) {
@@ -119,7 +111,8 @@ export default function Integrations() {
     event.preventDefault();
     setError(null);
     try {
-      await api.post("/webhooks", { url: hookForm.url, events: hookForm.events.split(",").map((s) => s.trim()) });
+      const created = await api.post<{ secret: string }>("/webhooks", { url: hookForm.url, events: hookForm.events.split(",").map((s) => s.trim()) });
+      setNewSecret(created.secret);
       setShowHook(false);
       setHookForm({ url: "", events: "*" });
       data.reload();
@@ -161,6 +154,12 @@ export default function Integrations() {
         </Notice>
       )}
 
+      {newSecret && (
+        <Notice tone="warn">
+          Webhook imza açarı (yalnız bir dəfə göstərilir): <code className="break-all rounded bg-white px-2 py-1 text-xs">{newSecret}</code>
+        </Notice>
+      )}
+
       <Card>
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-semibold">Qoşulmuş sistemlər</h2>
@@ -180,9 +179,14 @@ export default function Integrations() {
                   </td>
                   <td className="text-muted">{row.last_sync_at ? formatDate(row.last_sync_at.slice(0, 10)) : "—"}</td>
                   <td>
-                    <button onClick={() => void sync(row.id)} className="flex items-center gap-1 text-xs text-brand">
-                      <RefreshCw size={13} /> Sinxronlaşdır
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button onClick={() => void sync(row.id)} className="flex items-center gap-1 text-xs text-brand">
+                        <RefreshCw size={13} /> Yoxla
+                      </button>
+                      <button onClick={() => void removeIntegration(row.id)} className="text-muted hover:text-red-600" aria-label="Sil">
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -251,84 +255,6 @@ export default function Integrations() {
           </div>
         </Card>
       </div>
-
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold">MongoDB (Atlas)</h2>
-            <p className="mt-1 text-sm text-muted">
-              Bütün tətbiq məlumatları (qaimə, vergi, satış, audit jurnalı və istinad kataloqları) MongoDB-də saxlanılır.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {database.data && (
-              <Badge tone={database.data.connected ? "green" : database.data.configured ? "amber" : "gray"}>
-                {database.data.connected ? "Qoşulub" : database.data.configured ? "Bağlantı yoxdur" : "Konfiqurasiya olunmayıb"}
-              </Badge>
-            )}
-            <button onClick={() => database.reload()} className="text-muted hover:text-brand" aria-label="Yenidən yoxla">
-              <RefreshCw size={16} />
-            </button>
-          </div>
-        </div>
-
-        {database.loading ? (
-          <div className="mt-4"><Loading label="Yoxlanılır..." /></div>
-        ) : database.data ? (
-          <div className="mt-4 space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-line px-4 py-3">
-                <div className="text-xs text-muted">Klaster</div>
-                <div className="mt-1 truncate text-sm font-medium">{database.data.clusterHint ?? "—"}</div>
-              </div>
-              <div className="rounded-xl border border-line px-4 py-3">
-                <div className="text-xs text-muted">Baza</div>
-                <div className="mt-1 text-sm font-medium">{database.data.database}</div>
-              </div>
-              <div className="rounded-xl border border-line px-4 py-3">
-                <div className="text-xs text-muted">Kolleksiyalar</div>
-                <div className="mt-1 text-sm font-medium">{database.data.collections.length}</div>
-              </div>
-            </div>
-
-            {database.data.error && <ErrorNote message={database.data.error} />}
-            {!database.data.configured && (
-              <Notice>
-                `MONGODB_URI` təyin olunmayıb. Atlas → Connect → Drivers bölməsindən connection string-i `server/.env` faylına əlavə edin.
-              </Notice>
-            )}
-
-            {database.data.collections.length > 0 && (
-              <Table head={["Kolleksiya", "Sənəd sayı"]}>
-                {database.data.collections.map((collection) => (
-                  <tr key={collection.name}>
-                    <td className="font-mono text-xs">{collection.name}</td>
-                    <td>{collection.count}</td>
-                  </tr>
-                ))}
-              </Table>
-            )}
-
-            <div>
-              <h3 className="text-sm font-medium">Son audit hadisələri</h3>
-              {database.data.recentEvents.length ? (
-                <div className="mt-2 space-y-2">
-                  {database.data.recentEvents.slice(0, 8).map((event) => (
-                    <div key={event.id} className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-2 text-sm">
-                      <span className="font-mono text-xs">{event.action}</span>
-                      <span className="text-muted">
-                        {event.entity} · {formatDate(event.createdAt.slice(0, 10))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-muted">Hadisə yoxdur — MongoDB qoşulduqdan sonra hər əməliyyat burada görünəcək.</p>
-              )}
-            </div>
-          </div>
-        ) : null}
-      </Card>
 
       {data.data?.contract && (
         <Card>

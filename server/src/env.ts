@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 // Load server/.env regardless of the working directory the process was started
 // from (src/env.ts and dist/env.js both sit one level below the server root),
 // then fall back to a .env in the current directory without overriding it.
-loadEnv({ path: resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env") });
-loadEnv();
+loadEnv({ path: resolve(dirname(fileURLToPath(import.meta.url)), "..", ".env"), quiet: true });
+loadEnv({ quiet: true });
 
 function bool(value: string | undefined, fallback = false): boolean {
   if (value === undefined || value === "") return fallback;
@@ -50,6 +50,10 @@ export const env = {
   authSecret: process.env.AUTH_SECRET ?? "dev-only-insecure-secret-change-me-please",
   // Deployments serve over HTTPS, so the session cookie is Secure by default there.
   cookieSecure: bool(process.env.COOKIE_SECURE, Boolean(process.env.VERCEL)),
+  /** Comma-separated e-mails that may manage tax rules, templates and feedback. */
+  platformAdmins: str(process.env.PLATFORM_ADMIN_EMAILS).toLowerCase().split(/[\s,;]+/).filter(Boolean),
+  /** Shared secret Vercel Cron sends as `Authorization: Bearer …`. */
+  cronSecret: str(process.env.CRON_SECRET),
   mongoUri: str(process.env.MONGODB_URI),
   mongoDb: str(process.env.MONGODB_DB) || "bizvision",
   ai: {
@@ -66,16 +70,25 @@ export const env = {
     provider: (process.env.TREND_PROVIDER ?? "none").toLowerCase(),
     apiKey: process.env.TREND_API_KEY ?? "",
   },
-  smtpUrl: process.env.SMTP_URL ?? "",
-  mailFrom: process.env.MAIL_FROM ?? "no-reply@bizvision.az",
+  smtpUrl: str(process.env.SMTP_URL),
+  mailFrom: str(process.env.MAIL_FROM) || "no-reply@bizvision.az",
   epoint: {
-    publicKey: process.env.EPOINT_PUBLIC_KEY ?? "",
-    privateKey: process.env.EPOINT_PRIVATE_KEY ?? "",
+    publicKey: str(process.env.EPOINT_PUBLIC_KEY),
+    privateKey: str(process.env.EPOINT_PRIVATE_KEY),
     baseUrl: process.env.EPOINT_BASE_URL ?? "https://epoint.az/api/1",
   },
-  voenAutocheck: bool(process.env.VOEN_AUTOCHECK, false),
   pdfFontPath: process.env.PDF_FONT_PATH ?? "",
 };
+
+export const DEMO_EMAIL = "demo@bizvision.az";
+export const isProduction = env.nodeEnv === "production";
+/** The public demo account only exists where demo data is seeded. */
+export const isDemoEnabled = !isProduction || env.seedDemo;
+export const isTrendConfigured = env.trend.provider === "serpapi" && Boolean(env.trend.apiKey);
+
+if (isProduction && !process.env.AUTH_SECRET) {
+  console.error("[env] AUTH_SECRET təyin olunmayıb — sessiya və API açarı heşləri zəif sirr ilə qorunur.");
+}
 
 export const isAiConfigured = Boolean(env.ai.baseUrl && env.ai.apiKey);
 export const isEmbedConfigured = Boolean(env.ai.embedBaseUrl && env.ai.embedApiKey);
