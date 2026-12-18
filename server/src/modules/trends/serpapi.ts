@@ -20,8 +20,8 @@ export function trendsFromTimeline(keywords: string[], timeline: TimelinePoint[]
     const values = timeline.map((point) => Number(point.values?.[index]?.extracted_value ?? 0));
     const recent = average(values.slice(-recentPoints));
     const earlier = average(values.slice(0, -recentPoints));
-    // Too little search volume in Azerbaijan to say anything.
-    if (recent === 0 && earlier === 0) return [];
+    // Interest is 0–100; below 1 the search volume is too small to call a trend.
+    if (Math.max(recent, earlier) < 1) return [];
     const ratio = earlier > 0 ? recent / earlier : 2;
     return [
       {

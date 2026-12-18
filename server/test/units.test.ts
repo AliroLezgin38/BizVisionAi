@@ -86,6 +86,11 @@ it("takes rates from the approved rule set", () => {
   expect(activeRulesFor("simplified", rules).find((r) => r.code === "SIMPLIFIED_QUARTERLY")?.rate).toBe(4);
 });
 
+it("ignores keywords with almost no search volume", () => {
+  const points = [0, 0, 0, 0, 0, 0.3].map((value) => ({ values: [{ extracted_value: value }] }));
+  expect(trendsFromTimeline(["Makita"], points)).toEqual([]);
+});
+
 it("turns a Google Trends timeline into directions", () => {
   const points = [10, 10, 10, 10, 20, 20].map((up) => ({ values: [{ extracted_value: up }, { extracted_value: 30 - up }, { extracted_value: 0 }] }));
   expect(trendsFromTimeline(["Makita", "Total", "Heç"], points)).toMatchObject([
