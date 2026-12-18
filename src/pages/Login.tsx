@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, Eye, EyeOff, Sparkles } from "lucide-react";
 import { LineArea } from "../components/charts";
 import { useAuth } from "../lib/auth";
@@ -13,7 +14,8 @@ const inputClass = "h-12 w-full rounded-xl border border-line px-4 text-sm outli
 
 export default function Login() {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<"login" | "register" | "forgot">(params.get("mode") === "register" ? "register" : "login");
   const [notice, setNotice] = useState<string | null>(null);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +75,7 @@ export default function Login() {
   return (
     <div className="flex min-h-screen bg-white">
       <section className="hidden w-[42%] flex-col justify-between bg-navy p-12 lg:flex xl:p-14">
-        <div className="flex items-center gap-3">
+        <Link to="/" aria-label="Ana səhifə" className="flex w-fit items-center gap-3">
           <div className="grid h-[34px] w-[34px] place-items-center rounded-lg bg-brand">
             <span className="flex items-end gap-[3px]">
               <i className="h-2.5 w-[3px] rounded bg-white" />
@@ -83,7 +85,7 @@ export default function Login() {
           </div>
           <span className="text-[26px] font-semibold text-white">BizVision</span>
           <span className="rounded-md bg-navy-soft px-2 py-1 text-xs text-indigo-200">AI</span>
-        </div>
+        </Link>
 
         <div>
           <span className="inline-block rounded-md bg-navy-soft px-3 py-1.5 text-xs font-medium tracking-wide text-indigo-200">
@@ -140,9 +142,9 @@ export default function Login() {
 
       <section className="flex flex-1 flex-col px-6 py-8 sm:px-12 lg:px-16">
         <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col justify-center py-8">
-          <span className="w-fit rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-medium tracking-wide text-brand">
-            BIZVISION AI
-          </span>
+          <Link to="/" className="w-fit rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-medium tracking-wide text-brand">
+            Ana səhifə
+          </Link>
           <h1 className="mt-5 text-[30px] font-semibold leading-tight tracking-tight sm:text-[36px]">
             {{ login: "Kabinetə daxil olun", register: "Biznesinizi qeydiyyatdan keçirin", forgot: "Şifrəni bərpa edin" }[mode]}
           </h1>

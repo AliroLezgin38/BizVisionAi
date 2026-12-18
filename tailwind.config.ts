@@ -4,7 +4,10 @@ export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
-      fontFamily: { sans: ["Inter", "system-ui", "sans-serif"] },
+      fontFamily: {
+        sans: ["Inter", "system-ui", "sans-serif"],
+        display: ["Familjen Grotesk", "Inter", "system-ui", "sans-serif"],
+      },
       colors: {
         navy: { DEFAULT: "#111A36", soft: "#1E2A52" },
         brand: { DEFAULT: "#4361EE", 50: "#EEF1FE" },

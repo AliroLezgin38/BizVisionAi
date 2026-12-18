@@ -1,13 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { lazy, Suspense, type ReactNode } from "react";
 import AppLayout from "./components/layout/AppLayout";
-import { useAuth } from "./lib/auth";
+import { hadSession, useAuth } from "./lib/auth";
 import { ErrorNote, Loading } from "./components/ui/State";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/Toaster";
 import OrgSetup from "./pages/OrgSetup";
 
 // Every page is its own chunk, so the first screen does not download all of them.
+const Landing = lazy(() => import("./pages/Landing"));
 const Login = lazy(() => import("./pages/Login"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -44,9 +45,11 @@ function useSessionGate(): ReactNode {
 }
 
 function Protected() {
-  const { user, org } = useAuth();
+  const { user, org, loading, error } = useAuth();
   const location = useLocation();
   const gate = useSessionGate();
+  // Visitors get the public page at once, without waiting for the session check.
+  if (!user && location.pathname === "/" && ((!loading && !error) || !hadSession())) return <Landing />;
   if (gate) return gate;
   if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   if (!org) return <OrgSetup />;

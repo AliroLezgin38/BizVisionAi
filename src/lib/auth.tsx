@@ -80,6 +80,18 @@ export interface RegisterInput extends CompanyInput {
   consent: boolean;
 }
 
+const SESSION_HINT = "bv:session";
+
+/** Remembers only that someone was signed in here; the session itself is a cookie. */
+function rememberSession(signedIn: boolean): void {
+  try {
+    if (signedIn) localStorage.setItem(SESSION_HINT, "1");
+    else localStorage.removeItem(SESSION_HINT);
+  } catch {
+    // Storage may be blocked; the hint is optional.
+  }
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -89,7 +101,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setState(await api.get<MeResponse>("/auth/me"));
+      const me = await api.get<MeResponse>("/auth/me");
+      rememberSession(Boolean(me.user));
+      setState(me);
       setError(null);
     } catch (err) {
       // A network failure is not a sign-out: keep whoever was signed in.
@@ -113,6 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queueMicrotask(() => void refresh());
     const signedOut = () => {
       clearApiCache();
+      rememberSession(false);
       setState(null);
     };
     window.addEventListener("bv:unauthorized", signedOut);
@@ -146,6 +161,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 /* eslint-disable react-refresh/only-export-components */
+/** Whether the last visit in this browser ended signed in. */
+export function hadSession(): boolean {
+  try {
+    return localStorage.getItem(SESSION_HINT) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth AuthProvider daxilində istifadə olunmalıdır");

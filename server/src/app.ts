@@ -98,6 +98,7 @@ export function createApp(db: Db) {
       path.startsWith("/api/v1/auth/") ||
       path === "/api/v1/health" ||
       path === "/api/v1/tax/modes" ||
+      path === "/api/v1/billing/plans" ||
       path === "/api/v1/reference"
     )
       return next();

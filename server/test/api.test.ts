@@ -327,4 +327,12 @@ describe.skipIf(!uri)("API", () => {
     expect(january.sales).toMatchObject({ net: 20000, vat: 3600, orders: 2 });
     expect(january.obligations.find((o: { ruleCode: string }) => o.ruleCode === "VAT_MONTHLY").amountDue).toBe(3600);
   });
+
+  it("shows plans to visitors but nothing else about billing", async () => {
+    const visitor = new Client();
+    const plans = await visitor.get("/billing/plans");
+    expect(plans.status).toBe(200);
+    expect(plans.data.plans.length).toBe(3);
+    expect((await visitor.get("/billing/subscription")).status).toBe(401);
+  });
 });
