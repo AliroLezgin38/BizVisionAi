@@ -33,15 +33,3 @@
   * { scrollbar-width: thin; scrollbar-color: #CBD0E0 transparent; }
   .sidebar-scroll { scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
 }
-
-/* ---------- Ana səhifə: son tarix markeri ---------- */
-.deadline-mark {
-  background: linear-gradient(#FFD84D, #FFD84D) no-repeat left / 100% 100%;
-  border-radius: 3px;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  animation: deadline-draw .7s .5s cubic-bezier(.2, .7, .2, 1) backwards;
-}
-.bg-navy .deadline-mark { color: #141B34; }
-@keyframes deadline-draw { from { background-size: 0 100%; color: inherit; } }
-@media (prefers-reduced-motion: reduce) { .deadline-mark { animation: none; } }

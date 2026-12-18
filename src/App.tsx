@@ -44,12 +44,19 @@ function useSessionGate(): ReactNode {
   return null;
 }
 
+/** The public site is black: while it loads, show nothing rather than a white card. */
+function PublicSite() {
+  return <Suspense fallback={null}><Landing /></Suspense>;
+}
+
+const PUBLIC_PATHS = ["/imkanlar", "/nece-isleyir", "/suallar", "/qiymetler"];
+
 function Protected() {
   const { user, org, loading, error } = useAuth();
   const location = useLocation();
   const gate = useSessionGate();
   // Visitors get the public page at once, without waiting for the session check.
-  if (!user && location.pathname === "/" && ((!loading && !error) || !hadSession())) return <Landing />;
+  if (!user && location.pathname === "/" && ((!loading && !error) || !hadSession())) return <PublicSite />;
   if (gate) return gate;
   if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   if (!org) return <OrgSetup />;
@@ -74,6 +81,7 @@ export default function App() {
       <Suspense fallback={<Screen><Loading /></Screen>}>
       <Routes>
         <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+        {PUBLIC_PATHS.map((path) => <Route key={path} path={path} element={<PublicSite />} />)}
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route element={<Protected />}>
           <Route path="/" element={<Dashboard />} />
