@@ -73,7 +73,7 @@ export default function StockPricing() {
         title="Stok və qiymət tövsiyələri"
         subtitle="Satış dinamikası, marja, stok qalığı və trend siqnalları əsasında hesablanır. Tövsiyədir — qərar sizindir."
         actions={
-          <Button className="h-12 flex items-center gap-2" onClick={() => void generate()} disabled={busy || !canEdit}>
+          <Button onClick={() => void generate()} disabled={busy || !canEdit}>
             <RefreshCw size={16} className={busy ? "animate-spin" : ""} /> Yenidən hesabla
           </Button>
         }
@@ -82,7 +82,7 @@ export default function StockPricing() {
       {error && <ErrorNote message={error} />}
       <ReferenceNotice error={reference.error} />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stat-grid stat-grid-3">
         <StatCard label="Aktiv tövsiyə" value={String(open.length)} note="baxılmayıb" />
         <StatCard label="Qəbul edilib" value={String(accepted.length)} note="təsdiqlənmiş" />
         <StatCard label="Orta etimad" value={open.length ? `${Math.round(open.reduce((s, r) => s + Number(r.confidence), 0) / open.length)}%` : "—"} note="hesablamanın etibarlılığı" />
@@ -104,9 +104,9 @@ export default function StockPricing() {
                 <Badge tone={(kindTone[row.kind] as Tone) ?? "gray"}>{kindLabel[row.kind] ?? row.kind}</Badge>
                 <span className="text-xs text-muted">bal {row.score} · {formatDate(row.created_at.slice(0, 10))}</span>
               </div>
-              <h3 className="mt-3 text-lg font-semibold">{row.title}</h3>
+              <h3 className="mt-3 text-base font-medium tracking-tight">{row.title}</h3>
               <p className="mt-2 text-sm text-muted">{row.rationale}</p>
-              <p className="mt-3 rounded-xl bg-surface px-3 py-2 text-sm">{row.action}</p>
+              <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-sm">{row.action}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button className="h-9 px-3 text-xs flex items-center gap-1.5" disabled={!canEdit} onClick={() => void setStatus(row.id, "accepted")}>
                   <Check size={14} /> Qəbul et
@@ -135,11 +135,11 @@ export default function StockPricing() {
 
       {accepted.length > 0 && (
         <Card>
-          <h2 className="text-lg font-semibold">Qəbul edilmiş tövsiyələr</h2>
+          <h2 className="text-base font-medium tracking-tight">Qəbul edilmiş tövsiyələr</h2>
           <ul className="mt-3 space-y-2 text-sm">
             {accepted.map((row) => (
               <li key={row.id} className="flex items-start gap-2 text-muted">
-                <Check size={16} className="mt-0.5 text-emerald-700" /> {row.title}
+                <Check size={16} className="mt-0.5 text-ok" /> {row.title}
               </li>
             ))}
           </ul>

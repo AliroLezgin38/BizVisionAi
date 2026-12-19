@@ -13,13 +13,6 @@ export interface RolePermission {
   viewer: boolean;
 }
 
-export interface LandingHero {
-  title: string;
-  subtitle: string;
-  series: number[];
-  labels: string[];
-}
-
 type ReferenceGroups = Record<string, unknown[]>;
 
 /** Loads the reference catalogs (statuses, roles, kinds …) stored in MongoDB. */

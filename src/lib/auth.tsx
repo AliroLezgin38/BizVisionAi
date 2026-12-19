@@ -57,6 +57,8 @@ interface AuthContextValue {
   loading: boolean;
   /** Set when the session could not be checked (server unreachable). */
   error: string | null;
+  /** True after the person chose to sign out, as opposed to a session that ran out. */
+  signedOut: boolean;
   refresh: () => Promise<void>;
   switchOrg: (orgId: string) => Promise<void>;
   createOrg: (input: CompanyInput) => Promise<void>;
@@ -98,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -148,14 +151,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unread: state?.unread ?? 0,
       loading,
       error,
+      signedOut,
       refresh,
-      login: (email, password) => enter(() => api.post("/auth/login", { email, password })),
-      register: (input) => enter(() => api.post("/auth/register", input)),
-      logout: () => enter(() => api.post("/auth/logout")),
+      login: (email, password) => enter(() => api.post("/auth/login", { email, password }).then(() => setSignedOut(false))),
+      register: (input) => enter(() => api.post("/auth/register", input).then(() => setSignedOut(false))),
+      logout: () => enter(() => api.post("/auth/logout").then(() => setSignedOut(true))),
       switchOrg: (orgId) => enter(() => api.post("/orgs/switch", { orgId })),
       createOrg: (input) => enter(() => api.post("/orgs", input)),
     };
-  }, [state, loading, error, refresh, enter]);
+  }, [state, loading, error, signedOut, refresh, enter]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

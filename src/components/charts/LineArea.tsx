@@ -1,41 +1,105 @@
+import { useId, useState } from "react";
+import { cx } from "../../lib/utils";
+
 type Props = {
   series: number[];
   min: number;
   max: number;
   ticks: string[]; // yuxarıdan aşağı
-  labels: string[];
-  forecast?: number[]; // series-in son nöqtəsindən başlayır
-  band?: { upper: number[]; lower: number[] };
+  labels: string[]; // hər nöqtəyə bir ad
   className?: string;
+  format?: (value: number) => string;
 };
 
-export function LineArea({ series, min, max, ticks, labels, forecast, band, className }: Props) {
-  const n = series.length + (forecast ? forecast.length - 1 : 0);
-  const x = (i: number) => (i / (n - 1)) * 100;
-  const y = (v: number) => 100 - ((v - min) / (max - min)) * 100;
+const plain = (value: number) => `₼ ${value.toLocaleString("en-US")}`;
+
+/** Single-series trend. Hover, touch or the arrow keys read out a point. */
+export function LineArea({ series, min, max, ticks, labels, className, format = plain }: Props) {
+  const gradient = useId();
+  const [active, setActive] = useState<number | null>(null);
   const last = series.length - 1;
-  const line = "M" + series.map((v, i) => `${x(i)},${y(v)}`).join("L");
-  const fc = (arr: number[]) => arr.map((v, i) => `${x(last + i)},${y(v)}`);
+  const x = (index: number) => (index / Math.max(last, 1)) * 100;
+  const y = (value: number) => 100 - ((value - min) / (max - min)) * 100;
+  const line = "M" + series.map((value, index) => `${x(index)},${y(value)}`).join("L");
+  const shown = active ?? last;
+
+  function pick(event: React.PointerEvent<HTMLDivElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const share = (event.clientX - box.left) / box.width;
+    setActive(Math.max(0, Math.min(last, Math.round(share * last))));
+  }
 
   return (
     <div className={className}>
-      <div className="flex gap-4">
-        <div className="flex h-[220px] flex-col justify-between text-xs text-muted">
-          {ticks.map((t, i) => <span key={i}>{t}</span>)}
+      <div className="flex gap-3">
+        <div className="flex h-[200px] w-9 shrink-0 flex-col justify-between text-right text-xs tabular-nums text-muted sm:h-[240px]">
+          {ticks.map((tick, index) => <span key={index} className="leading-none">{tick}</span>)}
         </div>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-[220px] flex-1 overflow-visible">
-          {ticks.map((_, i) => (
-            <line key={i} x1="0" x2="100" y1={(i / (ticks.length - 1)) * 100} y2={(i / (ticks.length - 1)) * 100} stroke="#E8EAF2" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-          ))}
-          {!forecast && <path d={`${line}L${x(last)},100L0,100Z`} fill="#4361EE" fillOpacity=".06" />}
-          {band && <polygon fill="#6D4AE0" fillOpacity=".12" points={[...fc(band.upper), ...fc(band.lower).reverse()].join(" ")} />}
-          {forecast && <line x1={x(last)} x2={x(last)} y1="0" y2="100" stroke="#CBD0E0" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
-          <path d={line} fill="none" stroke="#4361EE" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-          {forecast && <path d={"M" + fc(forecast).join("L")} fill="none" stroke="#6D4AE0" strokeWidth="2.5" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />}
-        </svg>
-      </div>
-      <div className="mt-3 flex justify-between pl-10 text-xs text-muted sm:pl-12">
-        {labels.map((l, i) => <span key={i}>{l}</span>)}
+        <div className="min-w-0 flex-1 pr-2">
+          <div
+            role="img"
+            tabIndex={0}
+            aria-label={series.map((value, index) => `${labels[index] ?? ""}: ${format(value)}`).join(", ")}
+            className="relative h-[200px] touch-pan-y rounded outline-offset-8 sm:h-[240px]"
+            onPointerMove={pick}
+            onPointerDown={pick}
+            onPointerLeave={() => setActive(null)}
+            onBlur={() => setActive(null)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft") setActive(Math.max(0, shown - 1));
+              if (event.key === "ArrowRight") setActive(Math.min(last, shown + 1));
+            }}
+          >
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+              <defs>
+                <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                  <stop stopColor="#9DB0FF" stopOpacity=".28" />
+                  <stop offset="1" stopColor="#9DB0FF" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              {ticks.map((_, index) => {
+                const top = (index / (ticks.length - 1)) * 100;
+                return <line key={index} x1="0" x2="100" y1={top} y2={top} stroke="#262626" vectorEffect="non-scaling-stroke" />;
+              })}
+              <path d={`${line}L100,100L0,100Z`} fill={`url(#${gradient})`} />
+              <path d={line} fill="none" stroke="#9DB0FF" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            </svg>
+            {active !== null && <div className="absolute inset-y-0 w-px bg-line-strong" style={{ left: `${x(active)}%` }} />}
+            <div
+              className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-white"
+              style={{ left: `${x(shown)}%`, top: `${y(series[shown])}%` }}
+            />
+            {active !== null && (
+              <div
+                className={cx(
+                  "pointer-events-none absolute z-10 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 py-1.5 text-xs shadow-xl",
+                  x(active) > 50 ? "-translate-x-[calc(100%+12px)]" : "translate-x-3",
+                )}
+                style={{ left: `${x(active)}%`, top: `${Math.min(y(series[active]), 72)}%` }}
+              >
+                <div className="text-muted">{labels[active]}</div>
+                <div className="mt-0.5 text-sm font-medium tabular-nums">{format(series[active])}</div>
+              </div>
+            )}
+          </div>
+          <div className="relative mt-3 h-4 text-xs text-muted">
+            {labels.map((label, index) => (
+              <span
+                key={index}
+                className={cx(
+                  "absolute",
+                  index === 0 ? "" : index === last ? "-translate-x-full" : "-translate-x-1/2",
+                  // Long ranges: thin the labels out, more on phones.
+                  last > 6 && index % 2 === 1 && "hidden sm:inline",
+                  last > 13 && index % 3 !== 0 && "!hidden",
+                )}
+                style={{ left: `${x(index)}%` }}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

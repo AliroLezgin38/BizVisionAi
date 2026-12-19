@@ -114,9 +114,9 @@ export function ImportPanel({ kind, onDone }: { kind: Kind; onDone: () => void }
             setDragging(false);
             void choose(event.dataTransfer.files[0]);
           }}
-          className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-6 py-10 text-center ${dragging ? "border-brand bg-brand-50" : "border-line"}`}
+          className={`flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center ${dragging ? "border-accent bg-accent-soft" : "border-line"}`}
         >
-          <FileSpreadsheet size={32} className="text-brand" />
+          <FileSpreadsheet size={32} className="text-accent" />
           <div>
             <div className="font-medium">Excel və ya CSV faylını bura atın</div>
             <div className="mt-1 text-sm text-muted">Ən çox 4 MB. Birinci sətirdə sütun adları olmalıdır.</div>
@@ -140,7 +140,7 @@ export function ImportPanel({ kind, onDone }: { kind: Kind; onDone: () => void }
       )}
 
       {preview && file && (
-        <div className="space-y-4 rounded-2xl border border-line p-4 sm:p-5">
+        <div className="space-y-4 rounded-xl border border-line p-4 sm:p-5">
           <div className="text-sm">
             <b>{file.name}</b> — {preview.rowCount} sətir. Sütunların düzgün tanındığını yoxlayın.
           </div>
@@ -149,7 +149,7 @@ export function ImportPanel({ kind, onDone }: { kind: Kind; onDone: () => void }
               <label key={option.field} className="block">
                 <span className="mb-1 block text-xs font-medium text-muted">
                   {option.label}
-                  {option.required && <span className="text-red-600"> *</span>}
+                  {option.required && <span className="text-bad"> *</span>}
                 </span>
                 <select
                   value={mapping[option.field] ?? ""}
@@ -159,7 +159,7 @@ export function ImportPanel({ kind, onDone }: { kind: Kind; onDone: () => void }
                     else next[option.field] = Number(event.target.value);
                     setMapping(next);
                   }}
-                  className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm outline-none focus:border-brand"
+                  className="h-10 w-full rounded-md border border-line bg-surface px-3 text-sm outline-none focus:border-accent"
                 >
                   <option value="">— yoxdur —</option>
                   {preview.headers.map((header, index) => (
@@ -171,7 +171,7 @@ export function ImportPanel({ kind, onDone }: { kind: Kind; onDone: () => void }
               </label>
             ))}
           </div>
-          <Table head={preview.headers.map((header, index) => header || `Sütun ${index + 1}`)}>
+          <Table grid head={preview.headers.map((header, index) => header || `Sütun ${index + 1}`)}>
             {preview.sample.map((row, index) => (
               <tr key={index}>
                 {row.map((cell, column) => (

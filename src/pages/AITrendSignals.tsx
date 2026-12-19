@@ -29,8 +29,8 @@ interface AiStatus {
 }
 
 const directionIcon = {
-  up: <ArrowUpRight size={16} className="text-emerald-700" />,
-  down: <ArrowDownRight size={16} className="text-red-600" />,
+  up: <ArrowUpRight size={16} className="text-ok" />,
+  down: <ArrowDownRight size={16} className="text-bad" />,
   flat: <Minus size={16} className="text-muted" />,
 };
 
@@ -100,10 +100,10 @@ export default function AITrendSignals() {
         subtitle="Daxili satış dinamikası və ya bazar provayderi əsasında tələb siqnalları."
         actions={
           <>
-            <Button variant="secondary" className="h-12" onClick={() => setShowImport(true)}>
+            <Button variant="secondary" onClick={() => setShowImport(true)}>
               Siqnal əlavə et
             </Button>
-            <Button className="h-12 flex items-center gap-2" onClick={() => void refresh()} disabled={busy}>
+            <Button onClick={() => void refresh()} disabled={busy}>
               <RefreshCw size={16} className={busy ? "animate-spin" : ""} /> Yenilə
             </Button>
           </>
@@ -114,7 +114,7 @@ export default function AITrendSignals() {
       <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stat-grid stat-grid-3">
         <StatCard label="Siqnal sayı" value={String(list.length)} note={`mənbə: ${signals.data?.provider ?? "—"}`} />
         <StatCard label="Yüksələn kateqoriya" value={String(rising)} note="tələb artımı" />
         <StatCard label="Orta bal" value={String(avg)} note="0–100 şkalası" />
@@ -139,7 +139,7 @@ export default function AITrendSignals() {
       )}
 
       <Card>
-        <h2 className="text-xl font-semibold">Toplanmış siqnallar</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Toplanmış siqnallar</h2>
         <div className="mt-4">
           {signals.loading ? (
             <Loading />
@@ -175,7 +175,7 @@ export default function AITrendSignals() {
               <label className="block">
                 <span className="mb-2 block text-sm font-medium">İstiqamət</span>
                 <select
-                  className="h-12 w-full rounded-xl border border-line px-4 text-sm"
+                  className="h-11 w-full rounded-lg border border-line px-3.5 text-sm"
                   value={manual.direction}
                   onChange={(e) => setManual({ ...manual, direction: e.target.value })}
                 >

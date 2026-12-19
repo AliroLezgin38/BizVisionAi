@@ -1,5 +1,5 @@
 import { ArrowUpRight, CheckCircle2, Circle, Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "../components/OrgLink";
 import { AICard, Badge, Button, Card, PageHeader, StatCard, Table } from "../components/ui";
 import { Empty, ErrorNote, Loading, Notice } from "../components/ui/State";
 import { LineArea } from "../components/charts";
@@ -48,7 +48,7 @@ function SetupChecklist({ setup }: { setup: DashboardData["setup"] }) {
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-semibold">Başlamaq üçün</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Başlamaq üçün</h2>
         <Badge tone="blue">
           {done} / {SETUP_STEPS.length} hazırdır
         </Badge>
@@ -56,11 +56,11 @@ function SetupChecklist({ setup }: { setup: DashboardData["setup"] }) {
       <ul className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {SETUP_STEPS.map((step) => (
           <li key={step.key}>
-            <Link to={step.to} className="flex h-full items-start gap-3 rounded-xl border border-line px-4 py-3 hover:border-brand">
+            <Link to={step.to} className="flex h-full items-start gap-3 rounded-lg border border-line px-4 py-3 hover:border-accent">
               {setup[step.key] ? (
-                <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-emerald-600" />
+                <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-ok" />
               ) : (
-                <Circle size={20} className="mt-0.5 shrink-0 text-slate-300" />
+                <Circle size={20} className="mt-0.5 shrink-0 text-muted" />
               )}
               <span>
                 <span className={`block text-sm font-medium ${setup[step.key] ? "text-muted line-through" : ""}`}>{step.title}</span>
@@ -99,14 +99,11 @@ export default function Dashboard() {
         subtitle={profile ? `${profile.legal_name} · VÖEN ${profile.voen}` : "Biznesinizə birlikdə baxaq."}
         actions={
           <>
-            <Link
-              to="/reports"
-              className="flex h-12 items-center gap-2 rounded-xl border border-line bg-white px-5 text-sm font-medium"
-            >
+            <Link to="/reports" className="glass flex h-11 items-center rounded-lg px-5 text-sm font-medium">
               Hesabatlar
             </Link>
             <Link to="/invoices">
-              <Button arrow className="h-12">
+              <Button arrow>
                 Qaimə yarat
               </Button>
             </Link>
@@ -124,7 +121,7 @@ export default function Dashboard() {
         </Link>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
+      <div className="stat-grid stat-grid-4">
         <StatCard label="Ümumi satış" value={azn(summary.revenue)} strong={percent(summary.change.revenue)} note="əvvəlki dövrə nəzərən" />
         <StatCard label="Xərclər" value={azn(summary.expenses)} strong={`${summary.orders} satış`} note="cari ay" />
         <StatCard label="Xalis mənfəət" value={azn(summary.netProfit)} strong={percent(summary.change.netProfit)} note="vergi sonrası" />
@@ -136,12 +133,9 @@ export default function Dashboard() {
           <Card>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-xl font-semibold">Satış dinamikası</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Satış dinamikası</h2>
                 <p className="mt-1 text-sm text-muted">Son 6 ay üzrə net satış (AZN)</p>
               </div>
-              <Badge tone="blue" className="px-3 py-2">
-                Satış
-              </Badge>
             </div>
             {series.length > 1 ? (
               <LineArea className="mt-6" series={series} min={0} max={Math.ceil(max)} ticks={axisTicks(Math.ceil(max))} labels={labels} />
@@ -154,10 +148,10 @@ export default function Dashboard() {
 
           <Card>
             <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Son satışlar</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">Son satışlar</h2>
               <Link
                 to="/sales"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
               >
                 Hamısına bax
               </Link>
@@ -197,7 +191,7 @@ export default function Dashboard() {
             </p>
             {data.topRecommendation && (
               <div className="mt-5 flex items-start gap-3">
-                <ArrowUpRight size={22} className="mt-0.5 shrink-0 text-emerald-700" />
+                <ArrowUpRight size={22} className="mt-0.5 shrink-0 text-ok" />
                 <div>
                   <div className="font-medium">{data.topRecommendation.title}</div>
                   <div className="mt-1 text-sm text-muted">{data.topRecommendation.action}</div>
@@ -207,7 +201,7 @@ export default function Dashboard() {
             <div className="mt-5">
               <Link
                 to="/copilot"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
               >
                 Tövsiyələrə bax
               </Link>
@@ -215,7 +209,7 @@ export default function Dashboard() {
           </AICard>
 
           <Card>
-            <h2 className="text-xl font-semibold">Yaxınlaşan vergi tarixləri</h2>
+            <h2 className="text-[17px] font-medium tracking-tight">Yaxınlaşan vergi tarixləri</h2>
             {data.obligations.length ? (
               <ul className="mt-4 space-y-3">
                 {data.obligations.map((row) => (
@@ -234,7 +228,7 @@ export default function Dashboard() {
             <div className="mt-5">
               <Link
                 to="/tax-calendar"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
               >
                 Vergi təqviminə keç
               </Link>

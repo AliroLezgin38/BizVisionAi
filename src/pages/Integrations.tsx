@@ -132,7 +132,7 @@ export default function Integrations() {
         title="İnteqrasiyalar"
         subtitle="1C/ERP/CRM sistemləri, API açarları və webhook-lar."
         actions={
-          <Button className="h-12 flex items-center gap-2" onClick={() => setShowIntegration(true)}>
+          <Button onClick={() => setShowIntegration(true)}>
             <Plug size={16} /> Sistem qoş
           </Button>
         }
@@ -144,7 +144,7 @@ export default function Integrations() {
       {newKey && (
         <Notice tone="warn">
           Yeni API açarı (yalnız bir dəfə göstərilir):{" "}
-          <code className="rounded bg-white px-2 py-1 text-xs">{newKey}</code>
+          <code className="rounded bg-card px-2 py-1 text-xs">{newKey}</code>
           <button
             className="ml-2 inline-flex items-center gap-1 underline"
             onClick={() => void navigator.clipboard.writeText(newKey)}
@@ -156,13 +156,13 @@ export default function Integrations() {
 
       {newSecret && (
         <Notice tone="warn">
-          Webhook imza açarı (yalnız bir dəfə göstərilir): <code className="break-all rounded bg-white px-2 py-1 text-xs">{newSecret}</code>
+          Webhook imza açarı (yalnız bir dəfə göstərilir): <code className="break-all rounded bg-card px-2 py-1 text-xs">{newSecret}</code>
         </Notice>
       )}
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Qoşulmuş sistemlər</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Qoşulmuş sistemlər</h2>
           <Badge tone="gray">{data.data?.integrations.length ?? 0}</Badge>
         </div>
         <div className="mt-4">
@@ -180,10 +180,10 @@ export default function Integrations() {
                   <td className="text-muted">{row.last_sync_at ? formatDate(row.last_sync_at.slice(0, 10)) : "—"}</td>
                   <td>
                     <div className="flex items-center gap-3">
-                      <button onClick={() => void sync(row.id)} className="flex items-center gap-1 text-xs text-brand">
+                      <button onClick={() => void sync(row.id)} className="flex items-center gap-1 text-xs text-accent">
                         <RefreshCw size={13} /> Yoxla
                       </button>
-                      <button onClick={() => void removeIntegration(row.id)} className="text-muted hover:text-red-600" aria-label="Sil">
+                      <button onClick={() => void removeIntegration(row.id)} className="text-muted hover:text-bad" aria-label="Sil">
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -200,7 +200,7 @@ export default function Integrations() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">API açarları</h2>
+            <h2 className="text-[17px] font-medium tracking-tight">API açarları</h2>
             <Button variant="secondary" className="h-9 px-3 text-xs flex items-center gap-1.5" onClick={() => setShowKey(true)}>
               <KeyRound size={14} /> Yeni açar
             </Button>
@@ -208,7 +208,7 @@ export default function Integrations() {
           <div className="mt-4 space-y-2">
             {(data.data?.apiKeys ?? []).length ? (
               data.data!.apiKeys.map((key) => (
-                <div key={key.id} className="flex items-center justify-between rounded-xl border border-line px-4 py-3">
+                <div key={key.id} className="flex items-center justify-between rounded-lg border border-line px-4 py-3">
                   <div>
                     <div className="text-sm font-medium">{key.name}</div>
                     <div className="text-xs text-muted">
@@ -217,7 +217,7 @@ export default function Integrations() {
                     </div>
                   </div>
                   {!key.revoked_at && (
-                    <button onClick={() => void revokeKey(key.id)} className="text-muted hover:text-red-600" aria-label="Ləğv et">
+                    <button onClick={() => void revokeKey(key.id)} className="text-muted hover:text-bad" aria-label="Ləğv et">
                       <Trash2 size={16} />
                     </button>
                   )}
@@ -231,7 +231,7 @@ export default function Integrations() {
 
         <Card>
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">Webhook-lar</h2>
+            <h2 className="text-[17px] font-medium tracking-tight">Webhook-lar</h2>
             <Button variant="secondary" className="h-9 px-3 text-xs" onClick={() => setShowHook(true)}>
               Əlavə et
             </Button>
@@ -239,12 +239,12 @@ export default function Integrations() {
           <div className="mt-4 space-y-2">
             {(data.data?.webhooks ?? []).length ? (
               data.data!.webhooks.map((hook) => (
-                <div key={hook.id} className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
+                <div key={hook.id} className="flex items-center justify-between gap-3 rounded-lg border border-line px-4 py-3">
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">{hook.url}</div>
                     <div className="text-xs text-muted">Hadisələr: {hook.events}</div>
                   </div>
-                  <button onClick={() => void removeHook(hook.id)} className="text-muted hover:text-red-600" aria-label="Sil">
+                  <button onClick={() => void removeHook(hook.id)} className="text-muted hover:text-bad" aria-label="Sil">
                     <Trash2 size={16} />
                   </button>
                 </div>
@@ -258,7 +258,7 @@ export default function Integrations() {
 
       {data.data?.contract && (
         <Card>
-          <h2 className="text-xl font-semibold">ERP/1C REST kontraktı</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">ERP/1C REST kontraktı</h2>
           <p className="mt-1 text-sm text-muted">{data.data.contract.description}</p>
           <div className="mt-4">
             <Table head={["Metod", "Endpoint", "Təsvir"]}>

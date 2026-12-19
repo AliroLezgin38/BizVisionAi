@@ -169,7 +169,7 @@ export default function BusinessProfile() {
 
         <div className="space-y-6">
           <Card>
-            <h2 className="text-lg font-semibold">Vergi rejiminin təsiri</h2>
+            <h2 className="text-base font-medium tracking-tight">Vergi rejiminin təsiri</h2>
             <ul className="mt-4 space-y-3 text-sm text-muted">
               <li>
                 <span className="font-medium text-ink">ƏDV ödəyicisi:</span> satışa 18% ƏDV, bəyannamə hər ayın 20-dək.
@@ -187,7 +187,7 @@ export default function BusinessProfile() {
           </Card>
 
           <Card>
-            <h2 className="text-lg font-semibold">Öhdəliklər</h2>
+            <h2 className="text-base font-medium tracking-tight">Öhdəliklər</h2>
             <p className="mt-3 text-sm text-muted">
               Əməkhaqqı ödənişləri hər ayın 15-dək, ƏDV 20-dək, sadələşdirilmiş vergi rübdən sonrakı ayın 20-dək ödənilir. Bayram
               gününə düşərsə, son tarix növbəti iş gününə keçir.

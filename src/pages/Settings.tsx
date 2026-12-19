@@ -16,7 +16,7 @@ function AuditLog() {
   const entries = log.data?.entries ?? [];
   return (
     <Card>
-      <h2 className="text-xl font-semibold">Əməliyyat jurnalı</h2>
+      <h2 className="text-[17px] font-medium tracking-tight">Əməliyyat jurnalı</h2>
       <p className="mt-1 text-sm text-muted">Şirkətinizdə edilən son dəyişikliklər.</p>
       <div className="mt-4 max-h-80 overflow-y-auto">
         {log.error ? (
@@ -105,7 +105,7 @@ export default function Settings() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <h2 className="text-xl font-semibold">Hesab</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Hesab</h2>
           <dl className="mt-4 space-y-3 text-sm">
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Ad</dt>
@@ -137,7 +137,7 @@ export default function Settings() {
         </Card>
 
         <Card>
-          <h2 className="text-xl font-semibold">Məlumatların ixracı</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Məlumatların ixracı</h2>
           <p className="mt-2 text-sm text-muted">
             Fərdi məlumatlar haqqında qanunun (998-IIIQ) tələblərinə uyğun olaraq bütün məlumatlarınızı JSON formatında yükləyə
             bilərsiniz: profil, satışlar, xərclər, qaimələr, müqavilələr, kontragentlər, öhdəliklər.
@@ -150,7 +150,7 @@ export default function Settings() {
         </Card>
 
         <Card>
-          <h2 className="text-xl font-semibold">Şifrəni dəyiş</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Şifrəni dəyiş</h2>
           <form className="mt-3 space-y-3" onSubmit={changePassword}>
             <Input label="Cari şifrə" type="password" autoComplete="current-password" value={passwords.currentPassword} onChange={(v) => setPasswords({ ...passwords, currentPassword: v })} required />
             <Input label="Yeni şifrə" type="password" autoComplete="new-password" value={passwords.newPassword} onChange={(v) => setPasswords({ ...passwords, newPassword: v })} hint="Ən azı 8 simvol, hərf və rəqəm birlikdə" required />
@@ -159,7 +159,7 @@ export default function Settings() {
         </Card>
 
         <Card>
-          <h2 className="text-xl font-semibold">Vergi xatırlatmaları</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Vergi xatırlatmaları</h2>
           <p className="mt-2 text-sm text-muted">
             Son tarixə 7 gün, 1 gün qalmış və həmin gün bildiriş gəlir. E-poçt nüsxəsi {profile?.email || "profildə göstərilən ünvana"}{" "}
             göndərilir.
@@ -175,7 +175,7 @@ export default function Settings() {
         </Card>
 
         <Card>
-          <h2 className="text-xl font-semibold text-red-700">Hesabın silinməsi</h2>
+          <h2 className="text-[17px] font-medium tracking-tight text-bad">Hesabın silinməsi</h2>
           <p className="mt-2 text-sm text-muted">
             Bu əməliyyat təşkilatın bütün məlumatlarını (satış, qaimə, müqavilə, öhdəlik) geri qaytarılmadan silir. Təsdiq üçün{" "}
             <b>SİL</b> yazın.
@@ -203,7 +203,7 @@ export default function Settings() {
       )}
 
       <Card>
-        <h2 className="text-xl font-semibold">Məxfilik və razılıq</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Məxfilik və razılıq</h2>
         <ul className="mt-3 space-y-2 text-sm text-muted">
           {privacyNotes.map((note) => (
             <li key={note.value}>• {note.label}</li>

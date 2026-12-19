@@ -24,8 +24,8 @@ export function Toaster() {
 
   if (!message) return null;
   return (
-    <div role="alert" className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md items-start gap-3 rounded-xl bg-navy px-4 py-3 text-sm text-white shadow-xl">
-      <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-300" />
+    <div role="alert" className="sheet-in fixed inset-x-4 bottom-[88px] md:bottom-4 z-[60] mx-auto flex max-w-md items-start gap-3 rounded-lg border border-line-strong bg-surface px-4 py-3 text-sm text-ink shadow-2xl">
+      <AlertCircle size={18} className="mt-0.5 shrink-0 text-warn" />
       <span className="flex-1">{message}</span>
       <button onClick={() => setMessage(null)} aria-label="Bağla">
         <X size={16} />

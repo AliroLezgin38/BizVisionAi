@@ -1,7 +1,8 @@
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { lazy, Suspense, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import AppLayout from "./components/layout/AppLayout";
-import { hadSession, useAuth } from "./lib/auth";
+import { useAuth } from "./lib/auth";
+import { orgSlug, useOrgPath } from "./lib/orgPath";
 import { ErrorNote, Loading } from "./components/ui/State";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/Toaster";
@@ -49,29 +50,84 @@ function PublicSite() {
   return <Suspense fallback={null}><Landing /></Suspense>;
 }
 
-const PUBLIC_PATHS = ["/imkanlar", "/nece-isleyir", "/suallar", "/qiymetler"];
+const PUBLIC_PATHS = ["/", "/imkanlar", "/nece-isleyir", "/suallar", "/qiymetler"];
 
-function Protected() {
-  const { user, org, loading, error } = useAuth();
+function Protected({ children }: { children: ReactNode }) {
+  const { user, org, signedOut } = useAuth();
   const location = useLocation();
   const gate = useSessionGate();
-  // Visitors get the public page at once, without waiting for the session check.
-  if (!user && location.pathname === "/" && ((!loading && !error) || !hadSession())) return <PublicSite />;
   if (gate) return gate;
-  if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+  if (!user) return <Navigate to="/login" replace state={signedOut ? null : { from: `${location.pathname}${location.search}` }} />;
   if (!org) return <OrgSetup />;
-  // A different company means a fresh screen: nothing from the previous one may stay visible.
-  return <AppLayout key={org.id} />;
+  return children;
+}
+
+/**
+ * Keeps the address and the open company in step: opening another of the
+ * person's companies by its address switches to it, while a company changed
+ * from inside the app (created, left, renamed) updates the address.
+ */
+function OrgGate() {
+  const { org, orgs, switchOrg } = useAuth();
+  const { slug = "" } = useParams();
+  const { pathname, search } = useLocation();
+  const [settled, setSettled] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const orgId = org?.id ?? null;
+  const current = org ? orgSlug(org, orgs) : "";
+  const matches = slug === current;
+  if (matches && settled !== orgId) setSettled(orgId);
+
+  const addressChanged = settled === null || settled === orgId;
+  const target = !matches && addressChanged && failed !== slug ? (orgs.find((item) => orgSlug(item, orgs) === slug)?.id ?? null) : null;
+
+  useEffect(() => {
+    if (target) switchOrg(target).catch(() => setFailed(slug));
+  }, [target, slug, switchOrg]);
+
+  if (matches) return <AppLayout key={orgId} />; // a fresh screen for every company
+  if (target) return <Screen><Loading /></Screen>;
+  return <Navigate to={`/${current}${pathname.replace(/^\/[^/]+/, "")}${search}`} replace />;
+}
+
+/** Addresses without a company ("/sales", links in old e-mails) open in the current one. */
+function ToOrg() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={useOrgPath()(`${pathname}${search}`)} replace />;
 }
 
 function GuestOnly({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const orgPath = useOrgPath();
   const location = useLocation();
   const gate = useSessionGate();
   if (gate) return gate;
-  if (user) return <Navigate to={(location.state as { from?: string } | null)?.from ?? "/"} replace />;
+  if (user) return <Navigate to={(location.state as { from?: string } | null)?.from ?? orgPath("/dashboard")} replace />;
   return children;
 }
+
+const PANEL: [string, ReactNode][] = [
+  ["dashboard", <Dashboard />],
+  ["business-profile", <BusinessProfile />],
+  ["sales", <SalesImport />],
+  ["inventory", <Inventory />],
+  ["contracts", <Contracts />],
+  ["invoices", <Invoices />],
+  ["counterparties", <Counterparties />],
+  ["tax-calendar", <TaxCalendar />],
+  ["tax-months", <TaxMonths />],
+  ["analytics", <FinancialAnalytics />],
+  ["trends", <AITrendSignals />],
+  ["stock", <StockPricing />],
+  ["copilot", <AICopilot />],
+  ["reports", <Reports />],
+  ["team", <Team />],
+  ["billing", <Billing />],
+  ["integrations", <Integrations />],
+  ["admin", <Admin />],
+  ["notifications", <Notifications />],
+  ["settings", <Settings />],
+];
 
 export default function App() {
   return (
@@ -83,29 +139,13 @@ export default function App() {
         <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
         {PUBLIC_PATHS.map((path) => <Route key={path} path={path} element={<PublicSite />} />)}
         <Route path="/reset-password" element={<ResetPassword />} />
-        <Route element={<Protected />}>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/business-profile" element={<BusinessProfile />} />
-          <Route path="/sales" element={<SalesImport />} />
-          <Route path="/inventory" element={<Inventory />} />
-          <Route path="/contracts" element={<Contracts />} />
-          <Route path="/invoices" element={<Invoices />} />
-          <Route path="/counterparties" element={<Counterparties />} />
-          <Route path="/tax-calendar" element={<TaxCalendar />} />
-          <Route path="/tax-months" element={<TaxMonths />} />
-          <Route path="/analytics" element={<FinancialAnalytics />} />
-          <Route path="/trends" element={<AITrendSignals />} />
-          <Route path="/stock" element={<StockPricing />} />
-          <Route path="/copilot" element={<AICopilot />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/team" element={<Team />} />
-          <Route path="/billing" element={<Billing />} />
-          <Route path="/integrations" element={<Integrations />} />
-          <Route path="/admin" element={<Admin />} />
-          <Route path="/notifications" element={<Notifications />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+        {PANEL.map(([path]) => <Route key={path} path={`/${path}`} element={<Protected><ToOrg /></Protected>} />)}
+        <Route path="/:slug" element={<Protected><OrgGate /></Protected>}>
+          {PANEL.map(([path, page]) => <Route key={path} path={path} element={page} />)}
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="*" element={<Navigate to="../dashboard" replace />} />
         </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>
       </ErrorBoundary>

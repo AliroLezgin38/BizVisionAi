@@ -35,10 +35,9 @@ export function FeedbackButton({ page }: { page: string }) {
     <>
       <button
         onClick={() => setOpen(true)}
-        aria-label="Rəy bildir"
-        className="fixed bottom-4 right-4 z-20 flex items-center gap-2 rounded-full border border-line bg-white p-3 sm:px-4 sm:py-2.5 text-sm font-medium shadow-lg hover:bg-surface"
+        className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-muted hover:bg-surface hover:text-ink"
       >
-        <MessageSquare size={16} className="text-brand" /> <span className="hidden sm:inline">Rəy bildir</span>
+        <MessageSquare size={18} strokeWidth={1.6} /> Rəy bildir
       </button>
       {open && (
         <Modal title="Rəyiniz" onClose={close}>

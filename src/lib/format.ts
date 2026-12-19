@@ -3,11 +3,11 @@ export function azn(qepik: number | string | null | undefined): string {
   const value = Number(qepik ?? 0) / 100;
   const fixed = Math.abs(value).toFixed(2);
   const [whole, fraction] = fixed.split(".");
-  return `₼ ${value < 0 ? "-" : ""}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${fraction}`;
+  return `₼\u00a0${value < 0 ? "-" : ""}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${fraction}`;
 }
 
 export function amount(qepik: number | string | null | undefined): string {
-  return azn(qepik).replace("₼ ", "");
+  return azn(qepik).replace("₼\u00a0", "");
 }
 
 export function fromInput(value: string): number {

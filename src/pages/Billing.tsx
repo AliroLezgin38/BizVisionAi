@@ -86,7 +86,7 @@ export default function Billing() {
         actions={
           subscription && (
             <Badge tone={subscription.status === "active" ? "green" : "amber"}>
-              {subscription.plan} · {STATUS[subscription.status] ?? subscription.status}
+              <span className="capitalize">{subscription.plan}</span> · {STATUS[subscription.status] ?? subscription.status}
             </Badge>
           )
         }
@@ -106,7 +106,7 @@ export default function Billing() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-sm text-muted">Cari plan</div>
-              <div className="text-2xl font-semibold">{subscription.plan}</div>
+              <div className="mt-1 text-2xl font-medium capitalize tracking-tight">{subscription.plan}</div>
             </div>
             <div className="text-sm text-muted">
               Dövrün sonu: <b className="text-ink">{formatDate(subscription.current_period_end.slice(0, 10))}</b>
@@ -119,9 +119,9 @@ export default function Billing() {
         {(data.data?.plans ?? []).map((plan) => {
           const active = subscription?.plan === plan.id;
           return (
-            <Card key={plan.id} className={active ? "border-brand" : undefined}>
+            <Card key={plan.id} className={active ? "border-accent" : undefined}>
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">{plan.name}</h2>
+                <h2 className="text-base font-medium tracking-tight">{plan.name}</h2>
                 {active && <Badge tone="blue">Cari plan</Badge>}
               </div>
               <div className="mt-3 text-3xl font-semibold">
@@ -131,7 +131,7 @@ export default function Billing() {
               <ul className="mt-4 space-y-2 text-sm text-muted">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex items-start gap-2">
-                    <Check size={15} className="mt-0.5 text-emerald-700" /> {feature}
+                    <Check size={15} className="mt-0.5 text-ok" /> {feature}
                   </li>
                 ))}
               </ul>
@@ -159,7 +159,7 @@ export default function Billing() {
       </div>
 
       <Card>
-        <h2 className="text-xl font-semibold">Ödəniş tarixçəsi</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Ödəniş tarixçəsi</h2>
         <div className="mt-4">
           {data.loading ? (
             <Loading />

@@ -5,7 +5,7 @@ type Props = { page: number; pageSize: number; total: number; onPage: (page: num
 export function Pager({ page, pageSize, total, onPage }: Props) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   if (pages === 1) return null;
-  const button = "grid h-9 w-9 place-items-center rounded-lg border border-line text-ink hover:bg-surface disabled:opacity-40";
+  const button = "grid h-9 w-9 place-items-center rounded-md border border-line text-ink hover:bg-surface disabled:opacity-40";
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
       <span>

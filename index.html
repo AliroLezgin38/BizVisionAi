@@ -2,14 +2,8 @@
 <html lang="az">
   <head>
     <meta charset="UTF-8" />
-    <style>html.site, html.site body { background: #000000 !important; color: #ffffff; }</style>
-    <script>
-      // Public pages are black from the first paint (see src/site).
-      try {
-        if (/^\/(imkanlar|nece-isleyir|suallar|qiymetler)\/?$/.test(location.pathname) || (location.pathname === "/" && localStorage.getItem("bv:session") !== "1"))
-          document.documentElement.classList.add("site");
-      } catch { /* storage blocked */ }
-    </script>
+    <meta name="theme-color" content="#000000" />
+    <style>html, body { background: #000000; color: #ffffff; }</style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BizVision AI</title>

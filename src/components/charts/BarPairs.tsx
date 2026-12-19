@@ -12,7 +12,7 @@ export function BarPairs({ data, labels, ticks, max }: Props) {
           {data.map(([s, c], i) => (
             <div key={i} className="relative flex flex-1 items-end justify-center gap-1.5">
               <div className="w-[9%] min-w-[10px] max-w-[38px] rounded-t-md bg-brand" style={{ height: `${(s / max) * 100}%` }} />
-              <div className="w-[9%] min-w-[10px] max-w-[38px] rounded-t-md bg-[#CDC7F8]" style={{ height: `${(c / max) * 100}%` }} />
+              <div className="w-[9%] min-w-[10px] max-w-[38px] rounded-t-md bg-ai-text" style={{ height: `${(c / max) * 100}%` }} />
             </div>
           ))}
         </div>

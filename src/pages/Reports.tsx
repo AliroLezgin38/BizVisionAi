@@ -48,9 +48,9 @@ export default function Reports() {
               type="month"
               value={month}
               onChange={(event) => event.target.value && setMonth(event.target.value)}
-              className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
+              className="h-11 rounded-lg border border-line bg-surface px-3 text-sm"
             />
-            <Button className="h-12 flex items-center gap-2" onClick={() => void exportPdf()}>
+            <Button onClick={() => void exportPdf()}>
               <Download size={16} /> PDF yüklə
             </Button>
           </>
@@ -62,16 +62,16 @@ export default function Reports() {
         <Loading />
       ) : data ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="stat-grid stat-grid-4">
             <StatCard label="Gəlir" value={azn(data.summary.revenue)} strong={percent(data.summary.change.revenue)} note="əvvəlki aya nəzərən" />
             <StatCard label="Xərclər" value={azn(data.summary.expenses)} note={`${data.summary.orders} satış`} />
-            <StatCard label="Vergi (təxmini)" value={azn(data.summary.taxEstimate)} strong={azn(data.summary.vat)} note="ayrıca ƏDV" tone="text-amber-700" />
+            <StatCard label="Vergi (təxmini)" value={azn(data.summary.taxEstimate)} strong={azn(data.summary.vat)} note="ayrıca ƏDV" tone="text-warn" />
             <StatCard label="Xalis mənfəət" value={azn(data.summary.netProfit)} strong={`${data.summary.margin}% marja`} note="dövr üzrə" />
           </div>
 
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-semibold">{formatMonth(data.month)} məhsul nəticələri</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">{formatMonth(data.month)} məhsul nəticələri</h2>
               <Badge tone="gray">{formatDate(data.period.start)} – {formatDate(data.period.end)}</Badge>
             </div>
             <div className="mt-4">
@@ -83,7 +83,7 @@ export default function Reports() {
                       <td>{row.qty}</td>
                       <td>{azn(row.revenue)}</td>
                       <td>{azn(row.profit)}</td>
-                      <td className={row.margin < 20 ? "text-amber-700" : "text-emerald-700"}>{row.margin}%</td>
+                      <td className={row.margin < 20 ? "text-warn" : "text-ok"}>{row.margin}%</td>
                     </tr>
                   ))}
                 </Table>
@@ -95,11 +95,11 @@ export default function Reports() {
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
-              <h2 className="text-xl font-semibold">Öhdəliklər</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">Öhdəliklər</h2>
               <div className="mt-4 space-y-2">
                 {data.obligations.length ? (
                   data.obligations.map((row, index) => (
-                    <div key={index} className="flex items-center justify-between rounded-xl border border-line px-4 py-3 text-sm">
+                    <div key={index} className="flex items-center justify-between rounded-lg border border-line px-4 py-3 text-sm">
                       <div>
                         <div className="font-medium">{row.title}</div>
                         <div className="text-xs text-muted">{formatDate(row.due_date)}</div>
@@ -116,7 +116,7 @@ export default function Reports() {
             <AICard>
               <div className="flex items-center gap-2">
                 <Sparkles size={18} className="text-ai-text" />
-                <h2 className="text-xl font-semibold">Tövsiyələr</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Tövsiyələr</h2>
               </div>
               <div className="mt-4 space-y-3">
                 {data.recommendations.length ? (

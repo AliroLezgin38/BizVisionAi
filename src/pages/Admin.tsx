@@ -89,7 +89,7 @@ export default function Admin() {
       {overview.error ? (
         <Card>
           <div className="flex items-start gap-3">
-            <ShieldAlert size={22} className="mt-0.5 text-amber-600" />
+            <ShieldAlert size={22} className="mt-0.5 text-warn" />
             <div>
               <h2 className="font-semibold">Giriş icazəsi yoxdur</h2>
               <p className="mt-1 text-sm text-muted">{overview.error}</p>
@@ -99,7 +99,7 @@ export default function Admin() {
       ) : (
         overview.data && (
           <>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="stat-grid stat-grid-3">
               <StatCard label="Təşkilat" value={String(overview.data.organizations)} note="sistemdə qeydiyyatda" />
               <StatCard label="İstifadəçi" value={String(overview.data.users)} note="bütün hesablar" />
               <StatCard label="Qaimə" value={String(overview.data.invoices)} note="bütün təşkilatlar üzrə" />
@@ -107,7 +107,7 @@ export default function Admin() {
 
             <Card>
               <div className="flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Təsdiq gözləyən</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Təsdiq gözləyən</h2>
                 <Badge tone="amber">
                   {(pending.rules.length) + (pending.templates.length)} element
                 </Badge>
@@ -163,7 +163,7 @@ export default function Admin() {
 
             <div className="grid gap-6 lg:grid-cols-2">
               <Card>
-                <h2 className="text-xl font-semibold">Vergi qaydaları</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Vergi qaydaları</h2>
                 <div className="mt-4">
                   <Table head={["Kod", "Ad", "Dərəcə", "Son gün", "Versiya", "Status", ""]}>
                     {overview.data.rules.map((rule) => (
@@ -177,7 +177,7 @@ export default function Admin() {
                           <Badge tone={(statusTone[rule.status] as Tone) ?? "gray"}>{statusLabel[rule.status] ?? rule.status}</Badge>
                         </td>
                         <td>
-                          <button onClick={() => setNewRule(rule)} className="whitespace-nowrap text-xs text-brand">
+                          <button onClick={() => setNewRule(rule)} className="whitespace-nowrap text-xs text-accent">
                             Yeni versiya
                           </button>
                         </td>
@@ -188,7 +188,7 @@ export default function Admin() {
               </Card>
 
               <Card>
-                <h2 className="text-xl font-semibold">Müqavilə şablonları</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Müqavilə şablonları</h2>
                 <div className="mt-4">
                   <Table head={["Kod", "Ad", "Versiya", "Status", ""]}>
                     {overview.data.templates.map((template) => (
@@ -200,7 +200,7 @@ export default function Admin() {
                           <Badge tone={(statusTone[template.status] as Tone) ?? "gray"}>{statusLabel[template.status] ?? template.status}</Badge>
                         </td>
                         <td>
-                          <button onClick={() => setNewTemplate(template.code)} className="whitespace-nowrap text-xs text-brand">
+                          <button onClick={() => setNewTemplate(template.code)} className="whitespace-nowrap text-xs text-accent">
                             Yeni versiya
                           </button>
                         </td>
@@ -212,11 +212,11 @@ export default function Admin() {
             </div>
 
             <Card>
-              <h2 className="text-xl font-semibold">İstifadəçi rəyləri</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">İstifadəçi rəyləri</h2>
               <div className="mt-4 space-y-3">
                 {overview.data.feedback.length ? (
                   overview.data.feedback.map((item) => (
-                    <div key={item.id} className="rounded-xl border border-line px-4 py-3 text-sm">
+                    <div key={item.id} className="rounded-lg border border-line px-4 py-3 text-sm">
                       <p className="whitespace-pre-wrap">{item.message}</p>
                       <p className="mt-1 text-xs text-muted">
                         {item.org_name ?? "—"} · {item.page} · {formatDate(item.created_at)}

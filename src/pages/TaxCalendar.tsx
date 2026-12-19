@@ -77,9 +77,9 @@ export default function TaxCalendar() {
               type="month"
               value={month}
               onChange={(event) => event.target.value && setMonth(event.target.value)}
-              className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
+              className="h-11 rounded-lg border border-line bg-surface px-3 text-sm"
             />
-            <Button variant="secondary" className="h-12 flex items-center gap-2" onClick={() => calendar.reload()}>
+            <Button variant="secondary" onClick={() => calendar.reload()}>
               <RefreshCw size={16} /> Yenilə
             </Button>
           </>
@@ -93,15 +93,15 @@ export default function TaxCalendar() {
         <Loading />
       ) : data ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="stat-grid stat-grid-4">
             <StatCard label={`${formatMonth(data.month)} — ödəniləcək`} value={azn(data.summary.monthTotal)} note="bu ay son tarixi olanlar" />
             <StatCard label="Ödənilib" value={azn(data.summary.paidTotal)} note={`${data.summary.paidCount} ödəniş`} />
-            <StatCard label="Gecikmiş" value={String(data.summary.overdue)} note="son tarixi keçmiş" tone="text-amber-700" />
+            <StatCard label="Gecikmiş" value={String(data.summary.overdue)} note="son tarixi keçmiş" tone="text-warn" />
             <StatCard label="Vergi rejimi" value={taxModeLabel[data.taxMode] ?? data.taxMode} note="cari profil" />
           </div>
 
           <Card>
-            <h2 className="text-xl font-semibold">{formatMonth(data.month)} öhdəlikləri</h2>
+            <h2 className="text-[17px] font-medium tracking-tight">{formatMonth(data.month)} öhdəlikləri</h2>
             <div className="mt-4">
               {data.obligations.length ? (
                 <Table head={["Öhdəlik", "Dövr", "Son tarix", "Məbləğ", "Status", ""]}>
@@ -121,7 +121,7 @@ export default function TaxCalendar() {
                         <button
                           disabled={!canEdit}
                           onClick={() => void toggle(row)}
-                          className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface disabled:opacity-50"
+                          className="flex items-center gap-2 rounded-md border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface disabled:opacity-50"
                         >
                           <CheckCircle2 size={14} />
                           {row.status === "paid" ? "Geri al" : "Ödədim"}
@@ -141,11 +141,11 @@ export default function TaxCalendar() {
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
-              <h2 className="text-xl font-semibold">Yaxınlaşan öhdəliklər</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">Yaxınlaşan öhdəliklər</h2>
               <div className="mt-4 space-y-3">
                 {data.upcoming.length ? (
                   data.upcoming.map((row) => (
-                    <div key={row.id} className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
+                    <div key={row.id} className="flex items-center justify-between gap-3 rounded-lg border border-line px-4 py-3">
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium">{row.title}</div>
                         <div className="text-xs text-muted">{formatDate(row.due_date)}</div>
@@ -160,7 +160,7 @@ export default function TaxCalendar() {
             </Card>
 
             <Card>
-              <h2 className="text-xl font-semibold">Vergi ehtiyatı</h2>
+              <h2 className="text-[17px] font-medium tracking-tight">Vergi ehtiyatı</h2>
               {reserveData ? (
                 <>
                   <div className="mt-4 text-4xl font-semibold">{azn(reserveData.recommendedReserve)}</div>

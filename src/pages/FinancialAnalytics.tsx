@@ -65,7 +65,7 @@ export default function FinancialAnalytics() {
           <select
             value={months}
             onChange={(event) => setMonths(Number(event.target.value))}
-            className="h-12 rounded-xl border border-line bg-white px-4 text-sm"
+            className="h-11 rounded-lg border border-line bg-surface px-3 text-sm"
           >
             {periodOptions.map((option) => (
               <option key={option.value} value={Number(option.value)}>
@@ -81,17 +81,17 @@ export default function FinancialAnalytics() {
 
       {s && (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="stat-grid stat-grid-4">
             <StatCard label="Gəlir" value={azn(s.revenue)} strong={percent(s.change.revenue)} note="əvvəlki dövrə nəzərən" />
             <StatCard label="Maya + xərc" value={azn(s.cogs + s.expenses)} strong={`${s.orders} əməliyyat`} note="cari dövr" />
-            <StatCard label="Vergi təxmini" value={azn(s.taxEstimate)} strong={azn(s.vat)} note="ayrıca ƏDV" tone="text-amber-700" />
+            <StatCard label="Vergi təxmini" value={azn(s.taxEstimate)} strong={azn(s.vat)} note="ayrıca ƏDV" tone="text-warn" />
             <StatCard label="Xalis mənfəət" value={azn(s.netProfit)} strong={`${s.margin}% marja`} note="vergi sonrası" />
           </div>
 
           <Card>
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-xl font-semibold">Gəlir dinamikası</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Gəlir dinamikası</h2>
                 <p className="mt-1 text-sm text-muted">Aylıq net satış (AZN)</p>
               </div>
               <Badge tone="blue" className="flex items-center gap-1.5">
@@ -110,7 +110,7 @@ export default function FinancialAnalytics() {
           <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
             <Card>
               <div className="flex items-center justify-between">
-                <h2 className="text-xl font-semibold">Məhsul üzrə nəticə</h2>
+                <h2 className="text-[17px] font-medium tracking-tight">Məhsul üzrə nəticə</h2>
                 <Badge tone="gray">{products.data?.products.length ?? 0} məhsul</Badge>
               </div>
               <div className="mt-4">
@@ -125,7 +125,7 @@ export default function FinancialAnalytics() {
                         <td>{row.qty}</td>
                         <td className="whitespace-nowrap">{azn(row.revenue)}</td>
                         <td>
-                          <span className={row.margin < 20 ? "text-amber-700" : "text-emerald-700"}>{row.margin}%</span>
+                          <span className={row.margin < 20 ? "text-warn" : "text-ok"}>{row.margin}%</span>
                         </td>
                         <td className="text-muted">{row.stockQty ?? "—"}</td>
                       </tr>
@@ -139,20 +139,20 @@ export default function FinancialAnalytics() {
 
             <Card>
               <div className="flex items-center gap-2">
-                <BarChart3 size={20} className="text-brand" />
-                <h2 className="text-xl font-semibold">Vergi rejimi müqayisəsi</h2>
+                <BarChart3 size={20} className="text-accent" />
+                <h2 className="text-[17px] font-medium tracking-tight">Vergi rejimi müqayisəsi</h2>
               </div>
               <div className="mt-4 space-y-3">
                 {(comparison.data?.comparison ?? []).map((row) => (
                   <div
                     key={row.mode}
-                    className={`rounded-xl border px-4 py-3 ${row.mode === comparison.data?.current ? "border-brand bg-brand-50" : "border-line"}`}
+                    className={`rounded-lg border px-4 py-3 ${row.mode === comparison.data?.current ? "border-accent bg-accent-soft" : "border-line"}`}
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium">{row.label}</span>
                       <span className="font-semibold">{azn(row.amount)}</span>
                     </div>
-                    {row.mode === comparison.data?.current && <div className="mt-1 text-xs text-brand">Cari rejim</div>}
+                    {row.mode === comparison.data?.current && <div className="mt-1 text-xs text-accent">Cari rejim</div>}
                   </div>
                 ))}
               </div>

@@ -121,28 +121,28 @@ function ProductDetails({ productId, onClose }: { productId: string; onClose: ()
       ) : data ? (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-surface p-3">
+            <div className="rounded-lg bg-surface p-3">
               <div className="text-xs text-muted">Satılan miqdar</div>
               <div className="mt-1 text-lg font-semibold">
                 {data.totals.qty} <span className="text-xs font-normal text-muted">{data.product.unit}</span>
               </div>
             </div>
-            <div className="rounded-xl bg-surface p-3">
+            <div className="rounded-lg bg-surface p-3">
               <div className="text-xs text-muted">Gəlir</div>
               <div className="mt-1 text-lg font-semibold">{azn(data.totals.revenue)}</div>
             </div>
-            <div className="rounded-xl bg-surface p-3">
+            <div className="rounded-lg bg-surface p-3">
               <div className="text-xs text-muted">Mənfəət</div>
               <div className="mt-1 text-lg font-semibold">{azn(data.totals.profit)}</div>
             </div>
-            <div className="rounded-xl bg-surface p-3">
+            <div className="rounded-lg bg-surface p-3">
               <div className="text-xs text-muted">Marja</div>
               <div className="mt-1 text-lg font-semibold">{data.totals.margin}%</div>
             </div>
           </div>
 
           <div className="grid gap-3 text-sm sm:grid-cols-2">
-            <div className="rounded-xl border border-line px-4 py-3">
+            <div className="rounded-lg border border-line px-4 py-3">
               <div className="text-xs text-muted">Stok</div>
               <div className="mt-1">
                 {data.stock.qty} {data.product.unit} · minimum {data.stock.min} ·{" "}
@@ -157,7 +157,7 @@ function ProductDetails({ productId, onClose }: { productId: string; onClose: ()
                   : `30 günlük sürətlə təxminən ${data.stock.daysCover} günlük stok qalır`}
               </div>
             </div>
-            <div className="rounded-xl border border-line px-4 py-3">
+            <div className="rounded-lg border border-line px-4 py-3">
               <div className="text-xs text-muted">Qiymət</div>
               <div className="mt-1">
                 Maya {azn(data.pricing.cost)} · Satış {azn(data.pricing.sale)}
@@ -322,10 +322,10 @@ export default function Inventory() {
         actions={
           canEdit && (
             <>
-              <Button variant="secondary" className="h-12" onClick={() => setParams({ import: "1" })}>
+              <Button variant="secondary" onClick={() => setParams({ import: "1" })}>
                 Fayldan yüklə
               </Button>
-              <Button className="h-12" onClick={() => setEditing("new")}>
+              <Button onClick={() => setEditing("new")}>
                 Məhsul əlavə et
               </Button>
             </>
@@ -340,7 +340,7 @@ export default function Inventory() {
         <Loading />
       ) : inventory.data ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="stat-grid stat-grid-4">
             <StatCard
               label="Məhsul sayı"
               value={String(summary?.products ?? 0)}
@@ -365,21 +365,21 @@ export default function Inventory() {
 
           <Card>
             <div className="flex flex-wrap items-end justify-between gap-3">
-              <h2 className="text-xl font-semibold">Məhsullar</h2>
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">Axtarış</span>
-                  <div className="flex h-11 items-center gap-2 rounded-xl border border-line bg-white px-3">
+              <h2 className="text-[17px] font-medium tracking-tight">Məhsullar</h2>
+              <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:flex-wrap sm:items-end">
+                <label className="col-span-2 block">
+                  <span className="mb-1.5 block text-sm text-muted">Axtarış</span>
+                  <div className="flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-3">
                     <Search size={15} className="text-muted" />
                     <input
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
                       placeholder="Ad, SKU, kateqoriya..."
-                      className="w-48 bg-transparent text-sm outline-none"
+                      className="w-full min-w-0 bg-transparent sm:w-48 text-sm outline-none"
                     />
                   </div>
                 </label>
-                <div className="w-44">
+                <div className="col-span-2 sm:w-44">
                   <Select
                     label="Stok statusu"
                     value={status}
@@ -387,7 +387,7 @@ export default function Inventory() {
                     options={stockFilters}
                   />
                 </div>
-                <div className="w-52">
+                <div className="col-span-2 sm:w-52">
                   <Select
                     label="Sıralama"
                     value={sort}
@@ -432,7 +432,7 @@ export default function Inventory() {
                       </td>
                       <td className="whitespace-nowrap">
                         <div>{azn(row.salePrice)}</div>
-                        <div className={`text-xs ${row.costPrice ? "text-muted" : "text-amber-700"}`}>{row.costPrice ? `maya ${azn(row.costPrice)}` : "maya yazılmayıb"}</div>
+                        <div className={`text-xs ${row.costPrice ? "text-muted" : "text-warn"}`}>{row.costPrice ? `maya ${azn(row.costPrice)}` : "maya yazılmayıb"}</div>
                       </td>
                       <td className="whitespace-nowrap">
                         <div>{row.soldQty30} {row.unit}</div>
@@ -449,13 +449,13 @@ export default function Inventory() {
                       <td>
                         <div className="flex gap-2">
                         {canEdit && (
-                          <button onClick={() => setEditing(row)} className="rounded-lg border border-line p-1.5 text-muted hover:text-brand" aria-label={`${row.name} — redaktə et`}>
+                          <button onClick={() => setEditing(row)} className="rounded-md border border-line p-1.5 text-muted hover:text-accent" aria-label={`${row.name} — redaktə et`}>
                             <Pencil size={14} />
                           </button>
                         )}
                         <button
                           onClick={() => setSelected(row.id)}
-                          className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface"
+                          className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface"
                         >
                           <ArrowUpRight size={14} /> Detallı
                         </button>

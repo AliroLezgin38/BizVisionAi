@@ -1,18 +1,11 @@
 import { Link } from "react-router-dom";
+import { WaveVideo } from "../components/WaveVideo";
 import { delay, REGISTER } from "./shared";
 import { SiteShell } from "./SiteShell";
 
-const HERO_VIDEO =
-  "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260818_072341_50851634-bbc3-4c33-9acc-7647d4db44aa.mp4";
-
-function HeroVideo() {
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return <video className="hero-photo" src={HERO_VIDEO} autoPlay={!still} muted loop playsInline preload="auto" aria-hidden="true" tabIndex={-1} />;
-}
-
 export function Home() {
   return (
-    <SiteShell title="BizVision AI: vergi, qaimə, satış və anbar bir yerdə" locked background={<HeroVideo />}>
+    <SiteShell title="BizVision AI: vergi, qaimə, satış və anbar bir yerdə" locked background={<WaveVideo className="hero-photo" />}>
       <main className="hero" id="top">
         <div className="hero-copy">
           <div className="badge appear appear--pop" style={delay("0.22s")}>

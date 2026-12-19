@@ -116,7 +116,7 @@ export default function AICopilot() {
                     <button
                       key={item}
                       onClick={() => void send(item)}
-                      className="rounded-xl border border-line px-3 py-2 text-xs text-muted hover:border-brand hover:text-brand"
+                      className="rounded-lg border border-line px-3 py-2 text-xs text-muted hover:border-accent hover:text-accent"
                     >
                       {item}
                     </button>
@@ -130,8 +130,8 @@ export default function AICopilot() {
                 <div
                   className={
                     message.role === "user"
-                      ? "max-w-[80%] rounded-2xl bg-brand px-4 py-3 text-sm text-white"
-                      : "max-w-[85%] rounded-2xl bg-surface px-4 py-3 text-sm leading-relaxed"
+                      ? "max-w-[80%] rounded-xl bg-brand px-4 py-3 text-sm text-white"
+                      : "max-w-[85%] rounded-xl bg-surface px-4 py-3 text-sm leading-relaxed"
                   }
                 >
                   <div className="whitespace-pre-wrap">{message.content}</div>
@@ -175,10 +175,11 @@ export default function AICopilot() {
               }}
               rows={2}
               placeholder="Sualınızı yazın..."
-              className="flex-1 resize-none rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-brand"
+              aria-label="Sualınız"
+              className="min-w-0 flex-1 resize-none rounded-lg border border-line px-4 py-3 text-sm outline-none focus:border-accent"
             />
-            <Button type="submit" disabled={busy || !input.trim()} className="flex h-11 items-center gap-2">
-              <Send size={16} /> Göndər
+            <Button type="submit" disabled={busy || !input.trim()} className="w-11 shrink-0 !px-0 sm:w-auto sm:!px-5">
+              <Send size={16} className="shrink-0" aria-hidden /> <span className="sr-only sm:not-sr-only">Göndər</span>
             </Button>
           </form>
         </Card>
@@ -186,7 +187,7 @@ export default function AICopilot() {
         <div className="space-y-6">
           <Card>
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">Söhbətlər</h2>
+              <h2 className="text-base font-medium tracking-tight">Söhbətlər</h2>
               <Button variant="secondary" className="h-9 px-3 text-xs" onClick={startNew} disabled={busy}>
                 <MessageSquarePlus size={14} /> Yeni
               </Button>
@@ -194,12 +195,12 @@ export default function AICopilot() {
             {history.data?.conversations.length ? (
               <ul className="mt-3 max-h-64 space-y-1 overflow-y-auto">
                 {history.data.conversations.map((item) => (
-                  <li key={item.id} className={`flex items-center gap-2 rounded-lg px-2 ${item.id === conversationId ? "bg-brand-50" : "hover:bg-surface"}`}>
+                  <li key={item.id} className={`flex items-center gap-2 rounded-md px-2 ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface"}`}>
                     <button onClick={() => void openConversation(item.id)} className="min-w-0 flex-1 py-2 text-left">
                       <span className="block truncate text-sm">{item.title}</span>
                       <span className="text-xs text-muted">{formatDate(item.created_at)}</span>
                     </button>
-                    <button onClick={() => void removeConversation(item.id)} className="text-muted hover:text-red-600" aria-label="Söhbəti sil">
+                    <button onClick={() => void removeConversation(item.id)} className="text-muted hover:text-bad" aria-label="Söhbəti sil">
                       <Trash2 size={14} />
                     </button>
                   </li>
@@ -229,7 +230,7 @@ export default function AICopilot() {
           )}
 
           <Card>
-            <h2 className="text-lg font-semibold">Bilik bazası</h2>
+            <h2 className="text-base font-medium tracking-tight">Bilik bazası</h2>
             {documents.loading ? (
               <Loading label="Yüklənir..." />
             ) : (

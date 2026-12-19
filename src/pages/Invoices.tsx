@@ -265,7 +265,7 @@ export default function Invoices() {
         subtitle="Vergi Məcəlləsinin 71-1-ci maddəsinə uyğun qaimə hazırlayın: XML faylı e-imza ilə imzalanıb e-qaimə portalına yüklənir."
         actions={
           canEdit && (
-            <Button className="h-12" onClick={() => setShowForm(true)}>
+            <Button onClick={() => setShowForm(true)}>
               <Plus size={16} /> Yeni qaimə
             </Button>
           )
@@ -276,7 +276,7 @@ export default function Invoices() {
       <ReferenceNotice error={reference.error} />
 
       <Card>
-        <h2 className="text-xl font-semibold">e-qaimə axını: yüklə → imzala → portala yüklə</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">e-qaimə axını: yüklə → imzala → portala yüklə</h2>
         <ol className="mt-3 space-y-2 text-sm text-muted">
           <li>
             <b className="text-ink">1. XML yüklə</b> — kanonik e-VHF XML qaimənin bazadakı sətir və məbləğlərindən hazırlanır
@@ -296,7 +296,7 @@ export default function Invoices() {
         </p>
       </Card>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stat-grid stat-grid-3">
         <StatCard label="Qaimə sayı" value={String(invoices.data?.total ?? 0)} note="bütün dövrlər" />
         <StatCard label="Ümumi məbləğ" value={azn(invoices.data?.totals.gross ?? 0)} note="ƏDV daxil, ləğv edilənlərsiz" />
         <StatCard label="ƏDV cəmi" value={azn(invoices.data?.totals.vat ?? 0)} note="ləğv edilənlərsiz" />
@@ -304,7 +304,7 @@ export default function Invoices() {
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Son qaimələr</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Son qaimələr</h2>
           <Badge tone="blue">Seriya BVA</Badge>
         </div>
         <div className="mt-4">
@@ -315,7 +315,7 @@ export default function Invoices() {
               {invoices.data.invoices.map((row) => (
                 <tr key={row.id}>
                   <td className="font-medium">
-                    <button className="hover:text-brand" onClick={() => setParams({ open: row.id })}>
+                    <button className="hover:text-accent" onClick={() => setParams({ open: row.id })}>
                       {row.series}-{row.number}
                     </button>
                   </td>
@@ -335,7 +335,7 @@ export default function Invoices() {
                       <button
                         onClick={() => void exportXml(row)}
                         disabled={downloading === `xml:${row.id}`}
-                        className="rounded-lg border border-line p-1.5 text-muted hover:text-brand disabled:opacity-50"
+                        className="rounded-md border border-line p-1.5 text-muted hover:text-accent disabled:opacity-50"
                         title="e-qaimə XML yüklə"
                         aria-label="e-qaimə XML yüklə"
                       >
@@ -344,14 +344,14 @@ export default function Invoices() {
                       <button
                         onClick={() => void exportPdf(row)}
                         disabled={downloading === `pdf:${row.id}`}
-                        className="rounded-lg border border-line p-1.5 text-muted hover:text-brand disabled:opacity-50"
+                        className="rounded-md border border-line p-1.5 text-muted hover:text-accent disabled:opacity-50"
                         title="PDF yüklə"
                         aria-label="PDF yüklə"
                       >
                         <FileDown size={16} />
                       </button>
                       {canEdit && row.status === "draft" && (
-                        <button onClick={() => void remove(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-red-600" aria-label="Sil">
+                        <button onClick={() => void remove(row.id)} className="rounded-md border border-line p-1.5 text-muted hover:text-bad" aria-label="Sil">
                           <Trash2 size={16} />
                         </button>
                       )}
@@ -409,27 +409,27 @@ export default function Invoices() {
                 </Button>
               </div>
               {lines.map((line, index) => (
-                <div key={index} className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-12">
+                <div key={index} className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-12">
                   <input
-                    className="h-10 rounded-lg border border-line px-3 text-sm sm:col-span-4"
+                    className="h-10 rounded-md border border-line px-3 text-sm sm:col-span-4"
                     placeholder="Təsvir"
                     value={line.description}
                     onChange={(e) => updateLine(index, "description", e.target.value)}
                   />
                   <input
-                    className="h-10 rounded-lg border border-line px-3 text-sm sm:col-span-2"
+                    className="h-10 rounded-md border border-line px-3 text-sm sm:col-span-2"
                     placeholder="Kod"
                     value={line.code}
                     onChange={(e) => updateLine(index, "code", e.target.value)}
                   />
                   <input
-                    className="h-10 rounded-lg border border-line px-3 text-sm sm:col-span-1"
+                    className="h-10 rounded-md border border-line px-3 text-sm sm:col-span-1"
                     placeholder="Vahid"
                     value={line.unit}
                     onChange={(e) => updateLine(index, "unit", e.target.value)}
                   />
                   <input
-                    className="h-10 rounded-lg border border-line px-3 text-sm sm:col-span-1"
+                    className="h-10 rounded-md border border-line px-3 text-sm sm:col-span-1"
                     type="number"
                     min={0.001}
                     step="0.001"
@@ -437,7 +437,7 @@ export default function Invoices() {
                     onChange={(e) => updateLine(index, "qty", e.target.value)}
                   />
                   <input
-                    className="h-10 rounded-lg border border-line px-3 text-sm sm:col-span-2"
+                    className="h-10 rounded-md border border-line px-3 text-sm sm:col-span-2"
                     type="number"
                     min={0}
                     step="0.01"
@@ -446,7 +446,7 @@ export default function Invoices() {
                     onChange={(e) => updateLine(index, "unitPrice", e.target.value)}
                   />
                   <select
-                    className="h-10 rounded-lg border border-line px-2 text-sm sm:col-span-1"
+                    className="h-10 rounded-md border border-line px-2 text-sm sm:col-span-1"
                     value={line.vatRate}
                     onChange={(e) => updateLine(index, "vatRate", e.target.value)}
                   >
@@ -459,7 +459,7 @@ export default function Invoices() {
                   </select>
                   <button
                     type="button"
-                    className="text-muted hover:text-red-600 sm:col-span-1"
+                    className="text-muted hover:text-bad sm:col-span-1"
                     onClick={() => setLines(lines.filter((_, i) => i !== index))}
                     aria-label="Sətri sil"
                   >

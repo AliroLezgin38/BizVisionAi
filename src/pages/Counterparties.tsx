@@ -89,10 +89,10 @@ export default function Counterparties() {
         actions={
           canEdit && (
             <>
-              <Button variant="secondary" className="h-12" onClick={() => setShowImport(true)}>
+              <Button variant="secondary" onClick={() => setShowImport(true)}>
                 Fayldan yüklə
               </Button>
-              <Button className="h-12" onClick={() => setShowForm(true)}>
+              <Button onClick={() => setShowForm(true)}>
                 Kontragent əlavə et
               </Button>
             </>
@@ -113,7 +113,7 @@ export default function Counterparties() {
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Qarşı tərəflər</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Qarşı tərəflər</h2>
           <Badge tone="gray">{list.data?.total ?? 0} qeyd</Badge>
         </div>
         <div className="mt-4">
@@ -130,7 +130,7 @@ export default function Counterparties() {
                       value={row.status}
                       disabled={!canEdit}
                       onChange={(event) => void setStatus(row, event.target.value)}
-                      className="rounded-lg border border-line px-2 py-1 text-xs"
+                      className="rounded-md border border-line px-2 py-1 text-xs"
                     >
                       {counterpartyStatuses.length === 0 && <option value="">Yüklənir…</option>}
                       {counterpartyStatuses.map((option) => (
@@ -144,10 +144,10 @@ export default function Counterparties() {
                   <td className="text-xs text-muted">{VERIFICATION[row.verification_status] ?? row.verification_status}</td>
                   <td>
                     <div className="flex items-center gap-2">
-                      <button onClick={() => void check(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-brand" aria-label="Yoxla">
+                      <button onClick={() => void check(row.id)} className="rounded-md border border-line p-1.5 text-muted hover:text-accent" aria-label="Yoxla">
                         {row.status === "risky" ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}
                       </button>
-                      <button onClick={() => void remove(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-red-600" aria-label="Sil">
+                      <button onClick={() => void remove(row.id)} className="rounded-md border border-line p-1.5 text-muted hover:text-bad" aria-label="Sil">
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -162,7 +162,7 @@ export default function Counterparties() {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">Risk yoxlaması necə işləyir</h2>
+        <h2 className="text-base font-medium tracking-tight">Risk yoxlaması necə işləyir</h2>
         <ul className="mt-3 space-y-2 text-sm text-muted">
           <li>• VÖEN 10 rəqəm formatında yoxlanılır (Vergi Məcəlləsi, vergi ödəyicisinin uçot nömrəsi).</li>
           <li>• Rəsmi status üçün açıq maşın API-si yoxdur; e-taxes «Vergi ödəyicisi haqqında məlumat» xidmətindən istifadə olunur.</li>

@@ -85,7 +85,7 @@ export default function Team() {
         subtitle="Rollar: sahib (tam giriş), mühasib (maliyyə əməliyyatları), izləyici (yalnız oxuma)."
         actions={
           canManage && (
-            <Button className="h-12 flex items-center gap-2" onClick={() => setShowForm(true)}>
+            <Button onClick={() => setShowForm(true)}>
               <UserPlus size={16} /> Üzv əlavə et
             </Button>
           )
@@ -98,7 +98,7 @@ export default function Team() {
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Üzvlər</h2>
+          <h2 className="text-[17px] font-medium tracking-tight">Üzvlər</h2>
           <Badge tone="gray">{members.data?.members.length ?? 0} istifadəçi</Badge>
         </div>
         <div className="mt-4">
@@ -115,7 +115,7 @@ export default function Team() {
                       <select
                         value={member.role}
                         onChange={(event) => void changeRole(member.id, event.target.value)}
-                        className="rounded-lg border border-line px-2 py-1 text-xs"
+                        className="rounded-md border border-line px-2 py-1 text-xs"
                       >
                         {assignableRoles.map((option) => (
                           <option key={option.value} value={option.value}>
@@ -130,7 +130,7 @@ export default function Team() {
                   <td className="text-muted">{formatDate(member.created_at.slice(0, 10))}</td>
                   <td>
                     {canManage && member.role !== "owner" && (
-                      <button onClick={() => void remove(member.id)} className="text-muted hover:text-red-600" aria-label="Sil">
+                      <button onClick={() => void remove(member.id)} className="text-muted hover:text-bad" aria-label="Sil">
                         <Trash2 size={16} />
                       </button>
                     )}
@@ -145,7 +145,8 @@ export default function Team() {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-semibold">İcazələr</h2>
+        <h2 className="text-base font-medium tracking-tight">İcazələr</h2>
+        <div className="mt-3" />
         <Table head={["Əməliyyat", ...orgRoles.map((roleOption) => roleOption.label)]}>
           {rolePermissions.map((row) => (
             <tr key={row.action}>

@@ -1,11 +1,12 @@
-export function Logo({ size = 32 }: { size?: number }) {
+export function Logo({ size = 24 }: { size?: number }) {
   return (
-    <div className="flex items-center gap-3">
-      <div style={{ width: size, height: size }} className="grid place-items-center rounded-lg bg-brand">
-        <span className="flex items-end gap-[3px]"><i className="h-2.5 w-[3px] rounded bg-white" /><i className="h-4 w-[3px] rounded bg-white" /><i className="h-3 w-[3px] rounded bg-white" /></span>
-      </div>
-      <span className="text-xl font-semibold text-white">BizVision</span>
-      <span className="rounded bg-navy-soft px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">AI</span>
-    </div>
+    <span className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.03em] text-ink">
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true">
+        <rect x="3.4" y="10" width="4" height="11" rx="2" />
+        <rect x="10" y="3" width="4" height="18" rx="2" />
+        <rect x="16.6" y="7" width="4" height="14" rx="2" />
+      </svg>
+      <span>BizVision<span className="font-normal"> AI</span></span>
+    </span>
   );
 }

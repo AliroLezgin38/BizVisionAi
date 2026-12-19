@@ -162,7 +162,7 @@ export default function SalesImport() {
         subtitle="CSV/Excel faylı yükləyin və ya satışları əl ilə qeyd edin."
         actions={
           canEdit && (
-            <Button className="h-12" onClick={() => setShowSale(true)}>
+            <Button onClick={() => setShowSale(true)}>
               Satış əlavə et
             </Button>
           )
@@ -173,7 +173,7 @@ export default function SalesImport() {
       <ReferenceNotice error={reference.error} />
       {notice && <Notice tone="success">{notice}</Notice>}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stat-grid stat-grid-3">
         <StatCard label="Cəmi satış (filtr üzrə)" value={azn(sales.data?.totalAmount)} note={`${sales.data?.total ?? 0} qeyd, ləğv edilənlərsiz`} />
         <StatCard label="İdxal sayı" value={String(imports.data?.imports.length ?? 0)} note="son 20 idxal" />
         <StatCard label="Xərclər" value={azn(expenses.data?.totalAmount)} note={`${expenses.data?.total ?? 0} qeyd`} />
@@ -211,7 +211,7 @@ export default function SalesImport() {
                     </td>
                     <td>
                       {canEdit && (
-                        <button onClick={() => void remove(`/sales/${sale.id}`, "Satış silindi.")} className="text-muted hover:text-red-600" aria-label="Sil">
+                        <button onClick={() => void remove(`/sales/${sale.id}`, "Satış silindi.")} className="text-muted hover:text-bad" aria-label="Sil">
                           <Trash2 size={16} />
                         </button>
                       )}
@@ -235,7 +235,7 @@ export default function SalesImport() {
                     <button
                       key={kind}
                       onClick={() => setFileKind(kind)}
-                      className={`rounded-lg border px-4 py-2 text-sm font-medium ${fileKind === kind ? "border-brand bg-brand-50 text-brand" : "border-line text-muted"}`}
+                      className={`rounded-md border px-4 py-2 text-sm font-medium ${fileKind === kind ? "border-accent bg-accent-soft text-accent" : "border-line text-muted"}`}
                     >
                       {kind === "sales" ? "Satış faylı" : "Xərc faylı"}
                     </button>
@@ -272,7 +272,7 @@ export default function SalesImport() {
                           onClick={() => {
                             if (window.confirm(`«${row.filename}» faylından gələn bütün qeydlər silinsin?`)) void remove(`/imports/${row.id}`, "İdxal geri qaytarıldı.");
                           }}
-                          className="flex items-center gap-1 text-xs text-muted hover:text-red-600"
+                          className="flex items-center gap-1 text-xs text-muted hover:text-bad"
                         >
                           <Undo2 size={14} /> Geri qaytar
                         </button>
@@ -306,7 +306,7 @@ export default function SalesImport() {
                     <td>{azn(row.amount)}</td>
                     <td>
                       {canEdit && (
-                        <button onClick={() => void remove(`/expenses/${row.id}`, "Xərc silindi.")} className="text-muted hover:text-red-600" aria-label="Sil">
+                        <button onClick={() => void remove(`/expenses/${row.id}`, "Xərc silindi.")} className="text-muted hover:text-bad" aria-label="Sil">
                           <Trash2 size={16} />
                         </button>
                       )}

@@ -34,7 +34,7 @@ export default function ResetPassword() {
         {done ? (
           <div className="mt-4 space-y-4">
             <Notice tone="success">Şifrəniz yeniləndi.</Notice>
-            <Link to="/login" className="inline-block font-medium text-brand">
+            <Link to="/login" className="inline-block font-medium text-accent">
               Daxil ol
             </Link>
           </div>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileDown, FileText, Trash2 } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import { Link } from "../components/OrgLink";
 import { Badge, Button, Card, PageHeader, Table } from "../components/ui";
 import { Empty, ErrorNote, Input, Loading, Modal, Notice, Select, TextArea } from "../components/ui/State";
 import { api, download } from "../lib/api";
@@ -53,7 +54,7 @@ function ContractDetails({ id, onClose }: { id: string; onClose: () => void }) {
               Word yüklə
             </Button>
           </div>
-          <div className="max-h-[480px] space-y-1.5 overflow-auto rounded-xl bg-surface p-4 text-sm leading-relaxed">
+          <div className="max-h-[480px] space-y-1.5 overflow-auto rounded-lg bg-surface p-4 text-sm leading-relaxed">
             {contract.body_md.split("\n").map((line, index) => {
               const text = line.replace(/\*\*/g, "");
               if (line.startsWith("## ")) return <h4 key={index} className="pt-2 font-semibold">{text.slice(3)}</h4>;
@@ -144,7 +145,7 @@ export default function Contracts() {
         subtitle="Təsdiqlənmiş şablonlar əsasında Azərbaycan dilində müqavilə hazırlayın, PDF və DOCX yükləyin."
         actions={
           canEdit && (
-            <Button className="h-12" onClick={() => setShowForm(true)}>
+            <Button onClick={() => setShowForm(true)}>
               Müqavilə yarat
             </Button>
           )
@@ -155,7 +156,7 @@ export default function Contracts() {
       <ReferenceNotice error={reference.error} />
 
       <Card>
-        <h2 className="text-xl font-semibold">Müqavilələrim</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Müqavilələrim</h2>
         <div className="mt-4">
           {contracts.loading ? (
             <Loading />
@@ -165,7 +166,7 @@ export default function Contracts() {
                 <tr key={row.id}>
                   <td className="font-medium">{row.number}</td>
                   <td>
-                    <button className="text-left hover:text-brand" onClick={() => setParams({ open: row.id })}>
+                    <button className="text-left hover:text-accent" onClick={() => setParams({ open: row.id })}>
                       {row.title}
                     </button>
                   </td>
@@ -176,7 +177,7 @@ export default function Contracts() {
                       value={row.status}
                       disabled={!canEdit}
                       onChange={(event) => void changeStatus(row.id, event.target.value)}
-                      className="rounded-lg border border-line px-2 py-1 text-xs"
+                      className="rounded-md border border-line px-2 py-1 text-xs"
                     >
                       {contractStatuses.length === 0 && <option value="">Yüklənir…</option>}
                       {contractStatuses.map((option) => (
@@ -191,20 +192,20 @@ export default function Contracts() {
                     <div className="flex gap-2">
                       <button
                         onClick={() => void download(`/contracts/${row.id}/pdf`, `${row.number}.pdf`)}
-                        className="rounded-lg border border-line p-1.5 text-muted hover:text-brand"
+                        className="rounded-md border border-line p-1.5 text-muted hover:text-accent"
                         aria-label="PDF"
                       >
                         <FileDown size={16} />
                       </button>
                       <button
                         onClick={() => void download(`/contracts/${row.id}/docx`, `${row.number}.docx`)}
-                        className="rounded-lg border border-line p-1.5 text-muted hover:text-brand"
+                        className="rounded-md border border-line p-1.5 text-muted hover:text-accent"
                         aria-label="DOCX"
                       >
                         <FileText size={16} />
                       </button>
                       {canEdit && row.status !== "signed" && (
-                        <button onClick={() => void remove(row.id)} className="rounded-lg border border-line p-1.5 text-muted hover:text-red-600" aria-label="Sil">
+                        <button onClick={() => void remove(row.id)} className="rounded-md border border-line p-1.5 text-muted hover:text-bad" aria-label="Sil">
                           <Trash2 size={16} />
                         </button>
                       )}
@@ -220,11 +221,11 @@ export default function Contracts() {
       </Card>
 
       <Card>
-        <h2 className="text-xl font-semibold">Mövcud şablonlar</h2>
+        <h2 className="text-[17px] font-medium tracking-tight">Mövcud şablonlar</h2>
         <p className="mt-1 text-sm text-muted">Hüquqi mətnlər ekspert təsdiqindən keçməlidir; status «Təsdiqlənib» olanlar istifadəyə açıqdır.</p>
         <div className="mt-4 grid gap-4 md:grid-cols-3">
           {(templates.data?.templates ?? []).map((template) => (
-            <div key={template.id} className="rounded-2xl border border-line p-4">
+            <div key={template.id} className="rounded-xl border border-line p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="font-medium">{template.name}</div>
                 <Badge tone={(templateStatusTone[template.status] as Tone) ?? "gray"}>

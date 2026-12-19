@@ -81,7 +81,7 @@ export function ProductForm({ product, onClose, onSaved }: { product: EditablePr
             <button
               type="button"
               disabled={busy}
-              className="mr-auto text-sm text-red-600 hover:underline"
+              className="mr-auto text-sm text-bad hover:underline"
               onClick={() => {
                 if (window.confirm(`«${product.name}» kataloqdan silinsin? Keçmiş satışlar qalacaq.`)) void run(() => api.del(`/products/${product.id}`));
               }}

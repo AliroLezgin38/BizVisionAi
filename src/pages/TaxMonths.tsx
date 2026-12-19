@@ -102,19 +102,19 @@ function MonthDetails({ month, onClose }: { month: MonthRow; onClose: () => void
     <Modal title={`${month.label} — vergi hesablaması`} onClose={onClose} wide>
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-          <div className="rounded-xl bg-surface p-3">
+          <div className="rounded-lg bg-surface p-3">
             <div className="text-xs text-muted">Xalis satış</div>
             <div className="mt-1 font-semibold">{azn(month.sales.net)}</div>
           </div>
-          <div className="rounded-xl bg-surface p-3">
+          <div className="rounded-lg bg-surface p-3">
             <div className="text-xs text-muted">Çıxış ƏDV</div>
             <div className="mt-1 font-semibold">{azn(month.sales.vat)}</div>
           </div>
-          <div className="rounded-xl bg-surface p-3">
+          <div className="rounded-lg bg-surface p-3">
             <div className="text-xs text-muted">Xərclər</div>
             <div className="mt-1 font-semibold">{azn(month.expenses)}</div>
           </div>
-          <div className="rounded-xl bg-surface p-3">
+          <div className="rounded-lg bg-surface p-3">
             <div className="text-xs text-muted">Mənfəət (maya və xərcdən sonra)</div>
             <div className="mt-1 font-semibold">{azn(month.profit)}</div>
           </div>
@@ -122,7 +122,7 @@ function MonthDetails({ month, onClose }: { month: MonthRow; onClose: () => void
 
         {month.obligations.length ? (
           month.obligations.map((row) => (
-            <div key={row.id} className="rounded-xl border border-line p-4">
+            <div key={row.id} className="rounded-lg border border-line p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="font-semibold">{row.title}</div>
@@ -202,7 +202,7 @@ export default function TaxMonths() {
                 }))}
               />
             </div>
-            <Button variant="secondary" className="h-12" onClick={() => data.reload()} disabled={data.loading}>
+            <Button variant="secondary" onClick={() => data.reload()} disabled={data.loading}>
               Yenilə
             </Button>
           </div>
@@ -216,7 +216,7 @@ export default function TaxMonths() {
         <Loading />
       ) : data.data && summary ? (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="stat-grid stat-grid-4">
             <StatCard
               label={`${data.data.year} — xalis satış`}
               value={azn(summary.net)}
@@ -232,12 +232,12 @@ export default function TaxMonths() {
               label="Ödənilməmiş qalıq"
               value={azn(summary.pending)}
               note={`${azn(summary.paid)} ödənilib`}
-              tone={summary.pending > 0 ? "text-amber-700" : undefined}
+              tone={summary.pending > 0 ? "text-warn" : undefined}
             />
           </div>
 
           <Card>
-            <h2 className="text-xl font-semibold">{data.data.year} ili — aylar üzrə</h2>
+            <h2 className="text-[17px] font-medium tracking-tight">{data.data.year} ili — aylar üzrə</h2>
             <div className="mt-4">
               <Table
                 head={["Ay", "Xalis satış", "Çıxış ƏDV", "Maya", "Xərclər", "Mənfəət", "Vergi cəmi", "Qalıq", ""]}
@@ -253,7 +253,7 @@ export default function TaxMonths() {
                     <td className="whitespace-nowrap">{row.obligations.length ? azn(row.totals.tax) : "—"}</td>
                     <td className="whitespace-nowrap">
                       {row.obligations.length ? (
-                        <span className={row.totals.pending > 0 ? "text-amber-700" : "text-emerald-700"}>
+                        <span className={row.totals.pending > 0 ? "text-warn" : "text-ok"}>
                           {azn(row.totals.pending)}
                         </span>
                       ) : (
@@ -264,7 +264,7 @@ export default function TaxMonths() {
                       <button
                         onClick={() => setSelected(row)}
                         disabled={!row.obligations.length}
-                        className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs font-medium hover:bg-surface disabled:opacity-40"
                       >
                         <Eye size={14} /> Hesablama
                       </button>

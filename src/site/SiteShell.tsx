@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { useAuth } from "../lib/auth";
+import { hadSession, useAuth } from "../lib/auth";
+import { useOrgPath } from "../lib/orgPath";
 import { delay, REGISTER } from "./shared";
 import "./site.css";
 
@@ -12,8 +13,10 @@ const NAV = [
 ];
 
 function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => void; onClose: () => void }) {
-  const { user } = useAuth();
-  const account = user ? { to: "/", label: "Kabinet" } : { to: "/login", label: "Daxil ol" };
+  const { user, loading } = useAuth();
+  const orgPath = useOrgPath();
+  const signedIn = Boolean(user) || (loading && hadSession());
+  const account = signedIn ? { to: orgPath("/dashboard"), label: "Kabinet" } : { to: "/login", label: "Daxil ol" };
   return (
     <header className="header">
       <Link to="/" className="logo appear appear--scale" style={delay("0.08s")} aria-label="BizVision AI, ana səhifə" onClick={onClose}>
@@ -36,7 +39,7 @@ function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => vo
 
       <div className="header-actions">
         <Link to={account.to} className="btn btn-ghost header-login appear appear--scale" style={delay("0.34s")}>{account.label}</Link>
-        {!user && <Link to={REGISTER} className="btn btn-solid header-cta appear appear--scale" style={delay("0.34s")}>Pulsuz başlayın</Link>}
+        {!signedIn && <Link to={REGISTER} className="btn btn-solid header-cta appear appear--scale" style={delay("0.34s")}>Pulsuz başlayın</Link>}
       </div>
 
       <button

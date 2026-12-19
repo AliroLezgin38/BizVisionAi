@@ -29,7 +29,7 @@ export type NavItem = {
 };
 
 export const navItems: NavItem[] = [
-  { to: "/", label: "İcmal", title: "İcmal", icon: LayoutGrid, group: "Əsas" },
+  { to: "/dashboard", label: "İcmal", title: "İcmal", icon: LayoutGrid, group: "Əsas" },
   { to: "/business-profile", label: "Biznes profili", title: "Biznes profili", icon: Building2, group: "Əsas" },
   { to: "/sales", label: "Satışlar və idxal", title: "Satışlar və idxal", icon: Upload, group: "Əsas" },
   {
