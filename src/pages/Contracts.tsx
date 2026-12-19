@@ -164,7 +164,7 @@ export default function Contracts() {
             <Table head={["Nömrə", "Şablon", "Qarşı tərəf", "Məbləğ", "Status", "Tarix", "Fayllar"]}>
               {list.map((row) => (
                 <tr key={row.id}>
-                  <td className="font-medium">{row.number}</td>
+                  <td className="whitespace-nowrap font-medium">{row.number}</td>
                   <td>
                     <button className="text-left hover:text-accent" onClick={() => setParams({ open: row.id })}>
                       {row.title}

@@ -1,19 +1,11 @@
-import { useLocation } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { Home } from "../site/Home";
-import { Features, HowItWorks, Pricing, Questions } from "../site/InfoPages";
 
-/** Public site. One chunk, so moving between its pages never flashes. */
+/** The public site is one page; the addresses of its former pages open the matching section. */
 export default function Landing() {
-  switch (useLocation().pathname.replace(/\/+$/, "")) {
-    case "/imkanlar":
-      return <Features />;
-    case "/nece-isleyir":
-      return <HowItWorks />;
-    case "/suallar":
-      return <Questions />;
-    case "/qiymetler":
-      return <Pricing />;
-    default:
-      return <Home />;
-  }
+  // Most visitors go on to this page, so its code is fetched ahead of the click.
+  useEffect(() => void import("./Login"), []);
+  const section = useLocation().pathname.replace(/^\/+|\/+$/g, "");
+  return section ? <Navigate to={`/#${section}`} replace /> : <Home />;
 }

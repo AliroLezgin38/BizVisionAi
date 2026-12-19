@@ -1,24 +1,64 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
-import { hadSession, useAuth } from "../lib/auth";
-import { useOrgPath } from "../lib/orgPath";
-import { delay, REGISTER } from "./shared";
+import { Link, useLocation, useNavigationType } from "react-router-dom";
+import { cx } from "../lib/utils";
+import { delay, REGISTER, useAccountLink } from "./shared";
 import "./site.css";
 
 const NAV = [
-  { to: "/imkanlar", label: "İmkanlar", motion: "appear--scale", delay: "0.16s" },
-  { to: "/nece-isleyir", label: "Necə işləyir", motion: "appear--soft", delay: "0.28s" },
-  { to: "/suallar", label: "Suallar", motion: "appear--scale", delay: "0.40s" },
-  { to: "/qiymetler", label: "Qiymətlər", motion: "appear--soft", delay: "0.52s" },
+  { id: "imkanlar", label: "İmkanlar", motion: "appear--scale", delay: "0.16s" },
+  { id: "nece-isleyir", label: "Necə işləyir", motion: "appear--soft", delay: "0.28s" },
+  { id: "qiymetler", label: "Qiymətlər", motion: "appear--scale", delay: "0.40s" },
+  { id: "suallar", label: "Suallar", motion: "appear--soft", delay: "0.52s" },
 ];
 
+/** Whether the page has moved under the header, and which section is in the middle of the screen. */
+function usePosition() {
+  const [scrolled, setScrolled] = useState(false);
+  const [section, setSection] = useState("");
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          setSection((current) => (isIntersecting ? target.id : current === target.id ? "" : current));
+        }
+      },
+      { rootMargin: "-45% 0px -54% 0px" },
+    );
+    document.querySelectorAll(".bv-site .sec[id]").forEach((item) => watcher.observe(item));
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      watcher.disconnect();
+    };
+  }, []);
+  return { scrolled, section };
+}
+
+/** Opens the section named in the address; a link to "/" goes back to the top. */
+function useSectionLinks() {
+  const { hash, key } = useLocation();
+  const type = useNavigationType();
+  const first = useRef(true);
+  useEffect(() => {
+    const behavior = first.current ? "instant" : "auto"; // "auto" follows the smooth scrolling set in CSS
+    first.current = false;
+    if (hash) {
+      const target = document.getElementById(hash.slice(1));
+      target?.scrollIntoView({ behavior });
+      target?.focus({ preventScroll: true });
+    } else if (type === "PUSH") {
+      window.scrollTo({ top: 0, behavior });
+    }
+  }, [hash, key, type]);
+}
+
 function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => void; onClose: () => void }) {
-  const { user, loading } = useAuth();
-  const orgPath = useOrgPath();
-  const signedIn = Boolean(user) || (loading && hadSession());
-  const account = signedIn ? { to: orgPath("/dashboard"), label: "Kabinet" } : { to: "/login", label: "Daxil ol" };
+  const { signedIn, ...account } = useAccountLink();
+  const { scrolled, section } = usePosition();
   return (
-    <header className="header">
+    <header className={cx("header", scrolled && "header--over")}>
       <Link to="/" className="logo appear appear--scale" style={delay("0.08s")} aria-label="BizVision AI, ana səhifə" onClick={onClose}>
         <svg className="logo-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <rect x="3.4" y="10" width="4" height="11" rx="2" />
@@ -30,9 +70,9 @@ function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => vo
 
       <nav id="site-nav" className="nav" aria-label="Əsas">
         {NAV.map((item) => (
-          <NavLink key={item.to} to={item.to} onClick={onClose} className={`nav-link appear ${item.motion}`} style={delay(item.delay)}>
+          <Link key={item.id} to={`/#${item.id}`} aria-current={section === item.id || undefined} onClick={onClose} className={`nav-link appear ${item.motion}`} style={delay(item.delay)}>
             {item.label}
-          </NavLink>
+          </Link>
         ))}
         <Link to={account.to} onClick={onClose} className="nav-link nav-account">{account.label}</Link>
       </nav>
@@ -59,23 +99,21 @@ function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => vo
 
 interface ShellProps {
   title: string;
-  /** One frame without scrolling on desktop. */
-  locked?: boolean;
   background?: ReactNode;
   children: ReactNode;
 }
 
-/** Black frame shared by the public pages: header, phone menu and entrance motion. */
-export function SiteShell({ title, locked = false, background, children }: ShellProps) {
+/** Black frame of the public site: header, phone menu, section links and entrance motion. */
+export function SiteShell({ title, background, children }: ShellProps) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  useSectionLinks();
 
   useLayoutEffect(() => {
     const { classList } = document.documentElement;
     classList.add("site");
-    classList.toggle("site-locked", locked);
-    return () => classList.remove("site", "site-locked");
-  }, [locked]);
+    return () => classList.remove("site");
+  }, []);
 
   // If the browser runs no animations, show everything at once.
   useEffect(() => {

@@ -1,57 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
 import { Minus, Plus } from "lucide-react";
 import { azn } from "../lib/format";
 import { useApi } from "../lib/useApi";
 import { cx } from "../lib/utils";
-import { delay, REGISTER } from "./shared";
-import { SiteShell } from "./SiteShell";
 
 /** Inverted text: used only for dates on which the owner has to act. */
 function Deadline({ children }: { children: ReactNode }) {
   return <mark className="deadline">{children}</mark>;
-}
-
-function InfoPage({ title, heading, intro, children }: { title: string; heading: string; intro?: string; children: ReactNode }) {
-  return (
-    <SiteShell title={`${title} | BizVision AI`}>
-      <main className="info">
-        <h1 className="appear appear--soft" style={delay("0.16s")}>{heading}</h1>
-        {intro && <p className="info-intro appear appear--soft" style={delay("0.28s")}>{intro}</p>}
-        <div className="info-body appear appear--soft" style={delay("0.40s")}>{children}</div>
-        <div className="info-end">
-          <p>İlk satış faylınızı bu gün yükləyin.</p>
-          <Link to={REGISTER} className="btn btn-solid">Pulsuz başlayın</Link>
-        </div>
-      </main>
-    </SiteShell>
-  );
-}
-
-// ---------------- Features ----------------
-
-const FEATURES = [
-  { title: "Vergi", text: "ƏDV, sadələşdirilmiş vergi, mənfəət vergisi və əməkhaqqı. Aylar üzrə hesablama, son tarixlər və xatırlatmalar." },
-  { title: "Sənədlər", text: "Müqavilə şablonları, qaimələr və kontragent siyahısı. VÖEN formatı yazılan kimi yoxlanılır." },
-  { title: "Anbar", text: "Məhsul kataloqu, qalıqlar və minimum stok. Azalan məhsul ayrıca görünür." },
-  { title: "Analitika", text: "Satış, xərc və mənfəət aylar üzrə. Aylıq hesabatı PDF kimi yükləyirsiniz." },
-  { title: "Bazar trendləri", text: "Satışlarınız axtarış trendləri ilə müqayisə olunur, stok və qiymət üçün tövsiyə çıxır." },
-  { title: "Komanda", text: "Mühasib məlumat əlavə edir, izləyici yalnız baxır. Abunəliyi və komandanı sahib idarə edir." },
-];
-
-export function Features() {
-  return (
-    <InfoPage title="İmkanlar" heading="Kabinetdə nələr var" intro="Hər şirkət öz məlumatını yükləyir, qalan işlər bir kabinetdə gedir.">
-      <dl className="feature-list">
-        {FEATURES.map((item) => (
-          <div key={item.title}>
-            <dt>{item.title}</dt>
-            <dd>{item.text}</dd>
-          </div>
-        ))}
-      </dl>
-    </InfoPage>
-  );
 }
 
 // ---------------- How it works ----------------
@@ -79,7 +34,7 @@ function SalesSheet() {
     <div className="sheet">
       <div className="sheet-table">
         <div className="sheet-head">
-          <h2>Mart satışları</h2>
+          <h3>Mart satışları</h3>
           <p>Nümunə. Sayları dəyişin.</p>
         </div>
         <table>
@@ -151,7 +106,7 @@ const MONTH = [
 function Calendar() {
   return (
     <div className="calendar" aria-hidden="true">
-      <h3>Aprel</h3>
+      <h4>Aprel</h4>
       <div className="calendar-grid">
         {["B.e", "Ç.a", "Ç", "C.a", "C", "Ş", "B"].map((day) => <span key={day} className="dim">{day}</span>)}
         {Array.from({ length: 33 }, (_, index) => {
@@ -170,51 +125,113 @@ function Calendar() {
 
 export function HowItWorks() {
   return (
-    <InfoPage
-      title="Necə işləyir"
-      heading="Satışı yükləyin, vergini sistem hesablasın"
-      intro="Aşağıdakı kiçik cədvəldə satılan sayı dəyişin, nəticə dərhal yenilənəcək."
-    >
+    <section id="nece-isleyir" className="sec" tabIndex={-1}>
+      <h2 className="sec-title">Satışı yükləyin, vergini sistem hesablasın</h2>
+      <p className="sec-intro">Kiçik cədvəldə satılan sayı dəyişin, ƏDV və anbar qalığı dərhal yenilənəcək.</p>
       <SalesSheet />
-      <section className="info-section">
-        <h2>Bir ayınız belə keçir</h2>
-        <p className="info-intro">
+      <div className="month-head">
+        <h3>Bir ayınız belə keçir</h3>
+        <p className="sec-intro">
           ƏDV ödəyicisi olan şirkət üçün nümunə. <Deadline>Ağ günlər</Deadline> vergi üçün son tarixlərdir. İstirahət gününə düşəndə sistem onu növbəti iş gününə keçirir.
         </p>
-        <div className="month">
-          <Calendar />
-          <ol>
-            {MONTH.map((item) => (
-              <li key={item.day}>
-                <span className="month-day">{item.deadline ? <Deadline>{item.day}</Deadline> : item.day}</span>
-                <div>
-                  <h3>{item.title}</h3>
-                  <p>{item.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+      </div>
+      <div className="month">
+        <Calendar />
+        <ol>
+          {MONTH.map((item) => (
+            <li key={item.day}>
+              <span className="month-day">{item.deadline ? <Deadline>{item.day}</Deadline> : item.day}</span>
+              <div>
+                <h4>{item.title}</h4>
+                <p>{item.text}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- AI assistant ----------------
+
+/** Answers follow from the March sales sheet above. */
+const CHAT: { q: string; a: ReactNode; source: string }[] = [
+  {
+    q: "Martın ƏDV-sini nə vaxta qədər ödəməliyəm?",
+    a: (
+      <>
+        Bəyannaməni və ödənişi <Deadline>20 aprelədək</Deadline> etməlisiniz. Mart satışlarınız üzrə hesablanan ƏDV {azn(61740)}-dır. Alışlardan əvəzləşdiriləcək məbləği mühasibinizlə dəqiqləşdirin.
+      </>
+    ),
+    source: "Vergi Məcəlləsi, maddə 173.1 və 177-178",
+  },
+  {
+    q: "Hansı məhsulu sifariş etməliyəm?",
+    a: "18V drel. 4 ədəd qalıb, minimum 10 ədəddir, martda 8 ədəd satılıb. LED lampa və simsiz qulaqcıq hələ minimumdan çoxdur.",
+    source: "Anbar qalığı və mart satışları",
+  },
+  {
+    q: "Ən çox gəliri hansı məhsul gətirib?",
+    a: `18V drel: ${azn(132000)}, mart satışının 38.5%-i. Ondan sonra simsiz qulaqcıq gəlir, ${azn(124600)}.`,
+    source: "Mart satışları",
+  },
+];
+
+export function Assistant() {
+  const [active, setActive] = useState(0);
+  const item = CHAT[active];
+  return (
+    <section id="komekci" className="sec chat" tabIndex={-1}>
+      <div>
+        <h2 className="sec-title">Sualı adi sözlə verin</h2>
+        <p className="sec-intro">
+          AI köməkçi satışlarınıza və sistemdəki vergi məlumatlarına baxıb cavab verir. Mənbəni də göstərir ki, mühasibiniz yoxlaya bilsin.
+        </p>
+        <div className="asks" role="group" aria-label="Nümunə suallar">
+          {CHAT.map((entry, index) => (
+            <button key={entry.q} type="button" aria-pressed={index === active} onClick={() => setActive(index)}>
+              {entry.q}
+            </button>
+          ))}
         </div>
-      </section>
-      <section className="info-section chat">
-        <div>
-          <h2>Sualı adi sözlə verin</h2>
-          <p className="info-intro">
-            AI köməkçi satışlarınıza və sistemdəki vergi məlumatlarına baxıb cavab verir. Mənbəni də göstərir ki, mühasibiniz yoxlaya bilsin.
-          </p>
-        </div>
-        <figure>
-          <p className="chat-q">Martın ƏDV-sini nə vaxta qədər ödəməliyəm?</p>
+      </div>
+      <figure aria-live="polite">
+        <div key={active} className="chat-turn">
+          <p className="chat-q">{item.q}</p>
           <div className="chat-a">
-            <p>
-              Bəyannaməni və ödənişi <Deadline>20 aprelədək</Deadline> etməlisiniz. Mart satışlarınız üzrə hesablanan ƏDV ₼ 617.40-dır. Alışlardan əvəzləşdiriləcək məbləği mühasibinizlə dəqiqləşdirin.
-            </p>
-            <p className="dim">Mənbə: Vergi Məcəlləsi, maddə 173.1 və 177-178</p>
+            <p>{item.a}</p>
+            <p className="dim">Mənbə: {item.source}</p>
           </div>
-          <figcaption className="dim">Nümunə söhbət</figcaption>
-        </figure>
-      </section>
-    </InfoPage>
+        </div>
+        <figcaption className="dim">Nümunə söhbət</figcaption>
+      </figure>
+    </section>
+  );
+}
+
+// ---------------- Data ----------------
+
+const SAFETY = [
+  { title: "Hər şirkət ayrıdır", text: "Məlumatınızı yalnız komandanıza əlavə etdiyiniz adamlar görür." },
+  { title: "Kim nə edib, yazılır", text: "Kabinetdə edilən dəyişikliklər əməliyyat jurnalında qalır." },
+  { title: "İstədiyiniz vaxt götürürsünüz", text: "Sahib şirkətin məlumatını bir faylda yükləyə və ya hesabı tam silə bilər." },
+  { title: "AI-a lazım olan qədər", text: "Rəqəmləri sistem özü hesablayır. Xarici modelə yalnız rəqəmsal göstəricilər və seçilmiş sənəd parçaları göndərilir." },
+];
+
+export function Safety() {
+  return (
+    <section id="melumat" className="sec safety" tabIndex={-1}>
+      <h2 className="sec-title">Məlumat sizindir</h2>
+      <dl>
+        {SAFETY.map((item) => (
+          <div key={item.title}>
+            <dt>{item.title}</dt>
+            <dd>{item.text}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -230,7 +247,8 @@ const QUESTIONS = [
 
 export function Questions() {
   return (
-    <InfoPage title="Suallar" heading="Tez-tez verilən suallar">
+    <section id="suallar" className="sec split" tabIndex={-1}>
+      <h2 className="sec-title">Tez-tez verilən suallar</h2>
       <div className="questions">
         {QUESTIONS.map((item) => (
           <details key={item.q}>
@@ -242,7 +260,7 @@ export function Questions() {
           </details>
         ))}
       </div>
-    </InfoPage>
+    </section>
   );
 }
 
@@ -258,29 +276,33 @@ interface Plan {
 export function Pricing() {
   const { data, error, reload } = useApi<{ plans: Plan[] }>("/billing/plans", { fresh: false });
   return (
-    <InfoPage title="Qiymətlər" heading="Qiymətlər" intro="Qeydiyyat pulsuzdur və kart tələb etmir. Tarifi kabinetdə seçirsiniz.">
+    <section id="qiymetler" className="sec" tabIndex={-1}>
+      <h2 className="sec-title">Qiymətlər</h2>
+      <p className="sec-intro">Qeydiyyat pulsuzdur və kart tələb etmir. Tarifi kabinetdə seçirsiniz.</p>
+      <div className="plans-box">
       {data ? (
         <div className="plans">
           {data.plans.map((plan) => (
-            <section key={plan.id}>
-              <h2>{plan.name}</h2>
+            <div key={plan.id} className="plan">
+              <h3>{plan.name}</h3>
               <p className="plan-price">
                 {azn(plan.priceAzn).replace(/\.00$/, "")} <span>ayda</span>
               </p>
               <ul>
                 {plan.features.map((feature) => <li key={feature}>{feature}</li>)}
               </ul>
-            </section>
+            </div>
           ))}
         </div>
       ) : error ? (
         <div role="alert">
-          <p className="info-intro">Qiymətlər yüklənmədi. İnternet bağlantısını yoxlayıb yenidən cəhd edin.</p>
+          <p className="sec-intro">Qiymətlər yüklənmədi. İnternet bağlantısını yoxlayıb yenidən cəhd edin.</p>
           <button type="button" className="btn btn-ghost" style={{ marginTop: 20 }} onClick={reload}>Yenidən yüklə</button>
         </div>
       ) : (
-        <p className="info-intro" role="status">Yüklənir...</p>
+        <p className="sec-intro" role="status">Yüklənir...</p>
       )}
-    </InfoPage>
+      </div>
+    </section>
   );
 }
