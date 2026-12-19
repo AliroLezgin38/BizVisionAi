@@ -256,6 +256,17 @@ describe.skipIf(!uri)("API", () => {
     expect(await plan()).toBe("pro");
   });
 
+  it("lists companies in the order they were joined, so their addresses stay the same", async () => {
+    const owner = await company("twins@test.az");
+    const ids = [(await owner.get("/auth/me")).data.org.id];
+    for (const voen of ["2000000001", "2000000002", "2000000003", "2000000004"]) {
+      expect((await owner.post("/orgs", { companyName: "Eyni Ad MMC", voen, taxMode: "vat", sector: "" })).status).toBeLessThan(300);
+      const me = (await owner.get("/auth/me")).data;
+      ids.push(me.org.id);
+      expect(me.orgs.map((org: { id: string }) => org.id)).toEqual(ids);
+    }
+  });
+
   it("lets an accountant work in several companies", async () => {
     const owner = await company("client@test.az");
     const accountant = await company("accountant@test.az");

@@ -3,10 +3,47 @@
 @tailwind utilities;
 
 @layer base {
-  html { -webkit-text-size-adjust: 100%; color-scheme: dark; background: #000; }
+  :root {
+    color-scheme: dark;
+    --canvas: #000000; --card: #0c0c0c; --surface: #171717; --bar: rgba(0, 0, 0, .82); --hover: rgba(255, 255, 255, .025);
+    --line: #262626; --line-strong: #3d3d3d; --ink: #f4f4f4; --soft: #c4c4c4; --muted: #a3a3a3;
+    --accent: #9db0ff; --accent-soft: #12172b; --accent-line: #2c3766;
+    --ai: #120f1c; --ai-text: #b9a6ff; --ai-line: #2e2747;
+    --ok: #5fdda4; --ok-soft: #0b1f17; --ok-line: #1b4433;
+    --warn: #f3c363; --warn-soft: #221907; --warn-line: #4b3912;
+    --bad: #ff8e85; --bad-soft: #290f0d; --bad-line: #5a2520;
+    --scroll: #333333; --scroll-on: #4a4a4a;
+    --panel: linear-gradient(180deg, #101010, #0a0a0a 120px); --panel-shadow: none;
+    --metal: linear-gradient(180deg, #fff 0%, #e7e7e7 48%, #cfcfcf 100%); --metal-on: linear-gradient(180deg, #fff 0%, #f3f6ff 42%, #d5def2 100%);
+    --metal-text: #111111; --metal-edge: #ffffff; --metal-glow: 0 0 22px rgba(186, 208, 255, .28);
+    --metal-off: #242424; --metal-off-edge: #333333; --metal-off-text: #8f8f8f;
+    --glass: linear-gradient(135deg, #1d1d1d, #0d0d0d 55%, #171717); --glass-on: linear-gradient(135deg, #262626, #141414 55%, #1f1f1f); --glass-edge-on: #6b6b6b;
+    --pill: linear-gradient(105deg, #111 0%, #262626 55%, #3a3a3a 100%);
+    --wave: none;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --canvas: #f4f5f7; --card: #ffffff; --surface: #eef0f3; --bar: rgba(255, 255, 255, .86); --hover: rgba(17, 18, 20, .03);
+    --line: #dfe2e7; --line-strong: #c3c8d0; --ink: #111214; --soft: #3d424b; --muted: #5a606b;
+    --accent: #3448c5; --accent-soft: #ebeefd; --accent-line: #c3ccf6;
+    --ai: #f4f1fd; --ai-text: #5a3fc0; --ai-line: #d8cff6;
+    --ok: #0b6e44; --ok-soft: #e4f5ec; --ok-line: #b3dfc8;
+    --warn: #825400; --warn-soft: #fdf3dc; --warn-line: #ead39a;
+    --bad: #b92c25; --bad-soft: #fdeceb; --bad-line: #f1c2be;
+    --scroll: #c3c8d0; --scroll-on: #9ca2ad;
+    --panel: #ffffff; --panel-shadow: 0 1px 2px rgba(20, 24, 36, .04);
+    --metal: linear-gradient(180deg, #3b3d42 0%, #1f2023 48%, #101113 100%); --metal-on: linear-gradient(180deg, #4b4e56 0%, #2a2d35 42%, #14161b 100%);
+    --metal-text: #ffffff; --metal-edge: #101113; --metal-glow: 0 6px 18px rgba(30, 40, 80, .22);
+    --metal-off: #e4e6ea; --metal-off-edge: #d3d7dd; --metal-off-text: #767c87;
+    --glass: linear-gradient(135deg, #ffffff, #f4f5f7 55%, #ffffff); --glass-on: linear-gradient(135deg, #ffffff, #e9ebef 55%, #f7f8fa); --glass-edge-on: #8b919c;
+    --pill: linear-gradient(105deg, #ffffff 0%, #eceef2 55%, #dde0e6 100%);
+    --wave: invert(1);
+  }
+  html { -webkit-text-size-adjust: 100%; background: var(--canvas); }
   body { @apply bg-canvas font-sans text-ink antialiased; margin: 0; }
   :focus-visible { outline: 2px solid theme("colors.accent.DEFAULT"); outline-offset: 2px; }
-  ::selection { background: #fff; color: #000; }
+  ::selection { background: var(--ink); color: var(--canvas); }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; }
   /* Grid elementləri məzmuna görə genişlənməsin: geniş məzmun səhifəni yox,
      öz konteynerini sürüşdürsün (mobil görünüş). */
   .grid > * { min-width: 0; }
@@ -20,14 +57,14 @@
 }
 
 @layer components {
-  .panel { @apply rounded-xl border border-line; background: linear-gradient(180deg, #101010, #0a0a0a 120px); }
+  .panel { @apply rounded-xl border border-line; background: var(--panel); box-shadow: var(--panel-shadow); }
 
-  .metal { background: linear-gradient(180deg, #fff 0%, #e7e7e7 48%, #cfcfcf 100%); color: #111; border: 1px solid #fff; transition: box-shadow .25s ease, background .25s ease; }
-  .metal:hover:not(:disabled) { background: linear-gradient(180deg, #fff 0%, #f3f6ff 42%, #d5def2 100%); box-shadow: 0 0 22px rgba(186, 208, 255, .28); }
-  .metal:disabled { background: #242424; border-color: #333; color: #8f8f8f; opacity: 1; }
-  .glass { @apply border border-line-strong text-ink; background: linear-gradient(135deg, #1d1d1d, #0d0d0d 55%, #171717); transition: border-color .25s ease, background .25s ease; }
-  .glass:hover:not(:disabled) { border-color: #6b6b6b; background: linear-gradient(135deg, #262626, #141414 55%, #1f1f1f); }
-  .pill-active { @apply border-line-strong text-ink; background: linear-gradient(105deg, #111 0%, #262626 55%, #3a3a3a 100%); }
+  .metal { background: var(--metal); color: var(--metal-text); border: 1px solid var(--metal-edge); transition: box-shadow .25s ease, background .25s ease; }
+  .metal:hover:not(:disabled) { background: var(--metal-on); box-shadow: var(--metal-glow); }
+  .metal:disabled { background: var(--metal-off); border-color: var(--metal-off-edge); color: var(--metal-off-text); opacity: 1; }
+  .glass { @apply border border-line-strong text-ink; background: var(--glass); transition: border-color .25s ease, background .25s ease; }
+  .glass:hover:not(:disabled) { border-color: var(--glass-edge-on); background: var(--glass-on); }
+  .pill-active { @apply border-line-strong text-ink; background: var(--pill); }
 
   .stat-grid { @apply grid grid-cols-2 gap-3 sm:gap-4; }
   .stat-grid-3 { @apply sm:grid-cols-3; }
@@ -60,8 +97,8 @@
 /* ---------- Scrollbar ---------- */
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
-*::-webkit-scrollbar-thumb { background: #333; border-radius: 9999px; }
-*::-webkit-scrollbar-thumb:hover { background: #4a4a4a; }
+*::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 9999px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--scroll-on); }
 @supports not selector(::-webkit-scrollbar) {
-  * { scrollbar-width: thin; scrollbar-color: #333 transparent; }
+  * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 }

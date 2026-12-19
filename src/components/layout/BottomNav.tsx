@@ -13,7 +13,7 @@ const cell = "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 tex
 /** Thumb-reach navigation on phones; the full menu opens from the last button. */
 export function BottomNav({ onMenu }: { onMenu: () => void }) {
   return (
-    <nav aria-label="Sürətli keçid" className="fixed inset-x-0 bottom-0 z-20 flex h-[calc(64px+env(safe-area-inset-bottom))] border-t border-line bg-black/85 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
+    <nav aria-label="Sürətli keçid" className="fixed inset-x-0 bottom-0 z-20 flex h-[calc(64px+env(safe-area-inset-bottom))] border-t border-line bg-bar px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
       {ITEMS.map(({ to, label, icon: Icon }) => (
         <NavLink key={to} to={to} className={({ isActive }) => cx(cell, isActive ? "font-medium text-ink" : "text-muted")}>
           <Icon size={20} strokeWidth={1.6} />

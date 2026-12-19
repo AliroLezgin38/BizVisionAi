@@ -3,7 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="theme-color" content="#000000" />
-    <style>html, body { background: #000000; color: #ffffff; }</style>
+    <script>
+      // Before the first paint: the saved look, dark unless the visitor chose light (see src/lib/theme.ts).
+      try {
+        if (localStorage.getItem("bv:theme") === "light") {
+          document.documentElement.dataset.theme = "light";
+          document.querySelector('meta[name="theme-color"]').content = "#ffffff";
+        }
+      } catch (error) {}
+    </script>
+    <style>
+      :where(html, body) { background: #000000; color: #ffffff; }
+      :where(html[data-theme="light"], html[data-theme="light"] body) { background: #ffffff; color: #111214; }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BizVision AI</title>

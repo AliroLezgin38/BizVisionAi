@@ -18,10 +18,10 @@ export function slugify(name: string): string {
   return RESERVED.has(slug) ? `${slug}-sirket` : slug;
 }
 
-/** Address of a company; a person's companies with the same name get -2, -3 … */
+/** Address of a company; a person's companies with the same name get -2, -3 … in the order they were joined. */
 export function orgSlug(org: Organization, orgs: Organization[]): string {
   const base = slugify(org.name);
-  const twins = orgs.filter((item) => slugify(item.name) === base).map((item) => item.id).sort();
+  const twins = orgs.filter((item) => slugify(item.name) === base).map((item) => item.id);
   const position = twins.indexOf(org.id);
   return position > 0 ? `${base}-${position + 1}` : base;
 }

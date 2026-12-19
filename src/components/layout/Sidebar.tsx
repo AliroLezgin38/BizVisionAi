@@ -50,7 +50,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             if (!items.length) return null;
             return (
               <div key={group}>
-                <div className="px-3 pb-1.5 text-xs text-[#8a8a8a]">{group}</div>
+                <div className="px-3 pb-1.5 text-xs text-muted">{group}</div>
                 <div className="space-y-0.5">
                   {items.map(({ to, label, icon: Icon }) => (
                     <NavLink
@@ -60,7 +60,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                       className={({ isActive }) =>
                         cx(
                           "flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm leading-tight lg:py-2",
-                          isActive ? "pill-active font-medium" : "border-transparent text-[#c4c4c4] hover:bg-surface hover:text-ink",
+                          isActive ? "pill-active font-medium" : "border-transparent text-soft hover:bg-surface hover:text-ink",
                         )
                       }
                     >

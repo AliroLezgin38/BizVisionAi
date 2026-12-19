@@ -199,6 +199,8 @@ export function coreRoutes(db: Db): Router {
         db.collection("subscriptions").findOne({ org_id: auth.orgId }),
         db.collection("notifications").countDocuments({ org_id: auth.orgId, read_at: null }),
       ]);
+      // In the order the person joined them: addresses of same-name companies depend on it (src/lib/orgPath.ts).
+      orgs.sort((a, b) => orgIds.indexOf(a.id) - orgIds.indexOf(b.id));
       res.json({
         user: user && { id: user.id, email: user.email, full_name: user.full_name, phone: user.phone },
         org: orgs.find((org) => org.id === auth.orgId) ?? null,

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { cx } from "../lib/utils";
 import { delay, REGISTER, useAccountLink } from "./shared";
 import "./site.css";
@@ -75,9 +76,11 @@ function Header({ open, onToggle, onClose }: { open: boolean; onToggle: () => vo
           </Link>
         ))}
         <Link to={account.to} onClick={onClose} className="nav-link nav-account">{account.label}</Link>
+        <ThemeToggle className="nav-theme" withLabel />
       </nav>
 
       <div className="header-actions">
+        <ThemeToggle className="btn btn-ghost header-theme appear appear--scale" />
         <Link to={account.to} className="btn btn-ghost header-login appear appear--scale" style={delay("0.34s")}>{account.label}</Link>
         {!signedIn && <Link to={REGISTER} className="btn btn-solid header-cta appear appear--scale" style={delay("0.34s")}>Pulsuz başlayın</Link>}
       </div>

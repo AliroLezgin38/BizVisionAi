@@ -1,24 +1,16 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import salesDesktop from "./shots/satis-d.webp";
-import salesPhone from "./shots/satis-m.webp";
-import taxDesktop from "./shots/vergi-d.webp";
-import taxPhone from "./shots/vergi-m.webp";
-import papersDesktop from "./shots/senedler-d.webp";
-import papersPhone from "./shots/senedler-m.webp";
-import stockDesktop from "./shots/anbar-d.webp";
-import stockPhone from "./shots/anbar-m.webp";
-import adviceDesktop from "./shots/tovsiye-d.webp";
-import advicePhone from "./shots/tovsiye-m.webp";
-import teamDesktop from "./shots/komanda-d.webp";
-import teamPhone from "./shots/komanda-m.webp";
+import { useTheme } from "../lib/theme";
+
+/** "./shots/vergi-d-light.webp": section, d(esktop) or m(obile), look. */
+const SHOTS = import.meta.glob<string>("./shots/*.webp", { eager: true, query: "?url", import: "default" });
 
 const VIEWS = [
-  { id: "satis", label: "Satış", desktop: salesDesktop, phone: salesPhone, text: "Satış, xərc və mənfəət aylar üzrə bir ekrandadır. Aylıq hesabatı PDF kimi yükləyirsiniz." },
-  { id: "vergi", label: "Vergi", desktop: taxDesktop, phone: taxPhone, text: "ƏDV, sadələşdirilmiş vergi, mənfəət vergisi və əməkhaqqı. Məbləğ satışlarınızdan hesablanır, son tarixdən əvvəl xatırladırıq." },
-  { id: "senedler", label: "Sənədlər", desktop: papersDesktop, phone: papersPhone, text: "Müqavilə şablondan yaranır, PDF və DOCX kimi yüklənir. Qaimənin XML faylı portal üçün hazır olur." },
-  { id: "anbar", label: "Anbar", desktop: stockDesktop, phone: stockPhone, text: "Hər məhsulun qalığı, qiyməti və marjası görünür. Minimumdan aşağı düşən məhsul ayrıca işarələnir." },
-  { id: "tovsiye", label: "Tövsiyələr", desktop: adviceDesktop, phone: advicePhone, text: "Satış sürətinə və bazar trendlərinə baxıb nəyi nə qədər sifariş etməyi təklif edir. Qərarı siz verirsiniz." },
-  { id: "komanda", label: "Komanda", desktop: teamDesktop, phone: teamPhone, text: "Mühasib məlumat əlavə edir, izləyici yalnız baxır. Komandanı və abunəliyi sahib idarə edir." },
+  { id: "satis", label: "Satış", text: "Satış, xərc və mənfəət aylar üzrə bir ekrandadır. Aylıq hesabatı PDF kimi yükləyirsiniz." },
+  { id: "vergi", label: "Vergi", text: "ƏDV, sadələşdirilmiş vergi, mənfəət vergisi və əməkhaqqı. Məbləğ satışlarınızdan hesablanır, son tarixdən əvvəl xatırladırıq." },
+  { id: "senedler", label: "Sənədlər", text: "Müqavilə şablondan yaranır, PDF və DOCX kimi yüklənir. Qaimənin XML faylı portal üçün hazır olur." },
+  { id: "anbar", label: "Anbar", text: "Hər məhsulun qalığı, qiyməti və marjası görünür. Minimumdan aşağı düşən məhsul ayrıca işarələnir." },
+  { id: "tovsiye", label: "Tövsiyələr", text: "Satış sürətinə və bazar trendlərinə baxıb nəyi nə qədər sifariş etməyi təklif edir. Qərarı siz verirsiniz." },
+  { id: "komanda", label: "Komanda", text: "Mühasib məlumat əlavə edir, izləyici yalnız baxır. Komandanı və abunəliyi sahib idarə edir." },
 ];
 
 /** Real screens of the panel, filled with the demo company. */
@@ -26,6 +18,8 @@ export function Showcase() {
   const [active, setActive] = useState(0);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const view = VIEWS[active];
+  const theme = useTheme();
+  const shot = (device: "d" | "m") => SHOTS[`./shots/${view.id}-${device}-${theme}.webp`];
 
   function onKey(event: KeyboardEvent) {
     const last = VIEWS.length - 1;
@@ -67,10 +61,10 @@ export function Showcase() {
       <div id="showcase-view" role="tabpanel" aria-labelledby={`tab-${view.id}`}>
         <p className="showcase-text">{view.text}</p>
         <div className="frame">
-          <picture key={view.id}>
-            <source media="(max-width: 560px)" srcSet={view.phone} width={780} height={1520} />
+          <picture key={`${view.id}-${theme}`}>
+            <source media="(max-width: 560px)" srcSet={shot("m")} width={780} height={1520} />
             <img
-              src={view.desktop}
+              src={shot("d")}
               width={1920}
               height={1200}
               loading="lazy"

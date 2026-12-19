@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { Logo } from "../components/layout/Logo";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { WaveVideo } from "../components/WaveVideo";
 import { useAuth } from "../lib/auth";
 import { ErrorNote, Notice } from "../components/ui/State";
@@ -84,7 +85,8 @@ export default function Login() {
         </div>
       </section>
 
-      <section className="flex flex-1 flex-col px-6 py-8 sm:px-12 lg:px-16">
+      <section className="relative flex flex-1 flex-col px-6 py-8 sm:px-12 lg:px-16">
+        <ThemeToggle className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink sm:right-8 sm:top-8" />
         <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col justify-center py-8">
           <Link to="/" aria-label="Ana səhifə" className="mb-10 w-fit lg:hidden"><Logo /></Link>
           <h1 className="text-[30px] font-medium leading-tight tracking-[-0.04em] sm:text-[36px]">

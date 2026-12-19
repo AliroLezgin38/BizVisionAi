@@ -21,7 +21,7 @@ export function Table({ head, children, grid }: Props) {
             ))}
           </tr>
         </thead>
-        <tbody className="tabular-nums sm:[&>tr:hover]:bg-white/[.025] [&_td]:px-3 [&_td]:py-3.5 sm:[&_td:first-child]:pl-0 sm:[&_td:last-child]:pr-0 [&_tr]:border-b [&_tr]:border-line last:[&_tr]:border-0">
+        <tbody className="tabular-nums sm:[&>tr:hover]:bg-hover [&_td]:px-3 [&_td]:py-3.5 sm:[&_td:first-child]:pl-0 sm:[&_td:last-child]:pr-0 [&_tr]:border-b [&_tr]:border-line last:[&_tr]:border-0">
           {children}
         </tbody>
       </table>

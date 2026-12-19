@@ -132,7 +132,7 @@ export function HowItWorks() {
       <div className="month-head">
         <h3>Bir ayınız belə keçir</h3>
         <p className="sec-intro">
-          ƏDV ödəyicisi olan şirkət üçün nümunə. <Deadline>Ağ günlər</Deadline> vergi üçün son tarixlərdir. İstirahət gününə düşəndə sistem onu növbəti iş gününə keçirir.
+          ƏDV ödəyicisi olan şirkət üçün nümunə. <Deadline>Belə işarələnən</Deadline> günlər vergi üçün son tarixlərdir. İstirahət gününə düşəndə sistem onu növbəti iş gününə keçirir.
         </p>
       </div>
       <div className="month">

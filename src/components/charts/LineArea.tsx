@@ -50,23 +50,23 @@ export function LineArea({ series, min, max, ticks, labels, className, format = 
               if (event.key === "ArrowRight") setActive(Math.min(last, shown + 1));
             }}
           >
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible text-accent" aria-hidden="true">
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                  <stop stopColor="#9DB0FF" stopOpacity=".28" />
-                  <stop offset="1" stopColor="#9DB0FF" stopOpacity="0" />
+                  <stop stopColor="currentColor" stopOpacity=".28" />
+                  <stop offset="1" stopColor="currentColor" stopOpacity="0" />
                 </linearGradient>
               </defs>
               {ticks.map((_, index) => {
                 const top = (index / (ticks.length - 1)) * 100;
-                return <line key={index} x1="0" x2="100" y1={top} y2={top} stroke="#262626" vectorEffect="non-scaling-stroke" />;
+                return <line key={index} x1="0" x2="100" y1={top} y2={top} className="stroke-line" vectorEffect="non-scaling-stroke" />;
               })}
               <path d={`${line}L100,100L0,100Z`} fill={`url(#${gradient})`} />
-              <path d={line} fill="none" stroke="#9DB0FF" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              <path d={line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             </svg>
             {active !== null && <div className="absolute inset-y-0 w-px bg-line-strong" style={{ left: `${x(active)}%` }} />}
             <div
-              className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-white"
+              className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-ink"
               style={{ left: `${x(shown)}%`, top: `${y(series[shown])}%` }}
             />
             {active !== null && (
